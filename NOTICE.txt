@@ -1,0 +1,4 @@
+FFmpeg.wasm @ffmpeg/core 0.12.10 (GPL-2.0-or-later).
+Source and build scripts: https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.12.10
+Upstream package https://registry.npmjs.org/@ffmpeg/core/-/core-0.12.10.tgz
+Wasm module loaded from jsDelivr. SHA256: n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c=

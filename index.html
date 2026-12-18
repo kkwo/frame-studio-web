@@ -29,10 +29,18 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 .retry{color:#66e6d8;width:100%;margin:6px 0}.meter small{white-space:normal;overflow-wrap:anywhere}.meter progress:indeterminate{opacity:.7;animation:pulse 1.8s infinite alternate}@keyframes pulse{to{opacity:.35}}
 #pendingBox{margin:0 0 20px;padding:12px 18px;background:#181d25;border-radius:14px}#pendingTitle{font-size:15px;color:#f5c88a;margin:0}#pendingList article{margin-top:10px}#pendingList .actions{display:flex;justify-content:flex-end}#pendingList .actions>*{padding:7px 18px}#pendingList .metrics{max-width:480px}#pendingList .retry{width:auto}#pendingList article>strong{display:block}[id$=trial],.promote{color:#7af0df;border:1px solid #56cbbb;background:#173435;font-weight:600}.promote{display:block;width:100%;margin-top:10px}.trialNote{display:block;margin:0 0 14px}article .typeTag{color:#82e5dc;font-size:13px;margin:6px 0}.lengths{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 22px;background:#151b22}.lengths select{width:108px;padding:8px;color:#75eee0;cursor:pointer}.lengths small{flex-basis:100%}.lengths button{margin-left:auto} #pairdlg{max-width:94vw;text-align:left}#pairdlg hr{border:0;border-top:1px solid #414955;margin:20px 0}#pairdlg button{margin-top:6px}#pairdlg p{color:#b8c5d2}#status{white-space:pre-wrap} #localHint{display:block;margin:0 0 16px}
 @media(min-width:641px) and (max-width:980px){footer{display:grid;grid-template-columns:auto auto 1fr 1fr;align-items:center;gap:10px}footer [id$=price]{grid-column:1/3;justify-self:start;margin:0}footer [id$=trial],footer [id$=go]{width:100%;padding:10px 6px}footer select{min-height:40px}}
+#pairdlg{width:min(680px,94vw);max-height:90dvh;padding:20px;overscroll-behavior:contain}
+#pairdlg label{font-weight:600}
+#pairdlg .prefLine{margin-top:14px}
+#pairdlg .localWords{background:#0e141b;border:1px solid #394657;border-radius:12px;height:clamp(104px,14dvh,176px);padding:12px;display:block;margin:6px 0;width:100%;font:16px/1.5 -apple-system,sans-serif;resize:vertical}
+#pairdlg .localWords:focus{outline:2px solid #61e3ce}
+#savePref{background:#71e3d2;color:#102523;font-weight:600}#pairdlg #prefMsg{margin:10px 0;color:#84e7d9;min-height:1.5em}
+#pairdlg .prefActions{gap:8px}#pairdlg .prefActions button{min-height:44px;padding:8px 12px}
+#pairdlg p{margin:10px 0}#pairdlg hr{margin:14px 0}
 </style>
 <header><strong id=symbol>◩</strong><h1>映像 · 人物替换</h1><button id=bal>余额查询中…</button><button class=right id=pairing>本机设置</button><button id=settings>⚙　API 密钥</button></header>
 <small id=localHint>历史记录保存在本机。提交生成会将所选参考素材直传 APIMODELS 并产生费用。首次处理需下载约 31 MB 通用组件，请保持页面打开。</small><nav id=tabs role=tablist></nav><div id=panels></div><template id=editor><main><section><div class=row><strong>生成提示词</strong><small id=count></small><button class="right flat" id=reset>恢复默认</button><button class=flat id=expand>⤢ 展开</button></div>
-<textarea id=words placeholder="输入提示词，或在「本机设置」中导入默认提示词" maxlength=8000 spellcheck=false></textarea>
+<textarea id=words placeholder="输入提示词，或在「本机设置」中修改默认提示词" maxlength=8000 spellcheck=false></textarea>
 <div class=tray><div class=row>
 <div class=thumbs id=thumbs></div><label class=tile id=pbox for=photo><span>＋</span>人物照片<small id=nimg>0 / 3</small></label><input hidden type=file id=photo multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
 <label class=tile id=vbox for=clip><span>＋</span>原始视频</label><input hidden type=file id=clip accept="video/mp4,video/quicktime">
@@ -46,10 +54,14 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 <p id=feedback role=status></p></template><p id=status role=status></p><section id=progressArea style="padding:0"><h2>任务进度</h2><p id=basis class=hint></p><div id=meters></div></section><dialog id=done aria-labelledby=previewName><div class=row><strong id=previewName></strong><button class=right id=exitPreview>关闭 ×</button></div><video playsinline controls id=result></video><a id=save download="人物替换.mp4">下载 MP4 ↓</a> <button id=share hidden>分享 / 存储视频</button></dialog>
 <details id=pendingBox hidden><summary id=pendingTitle></summary><div id=pendingList></div></details><main><section><div class=row><h1>我的视频</h1><small id=iosHint hidden>在分享菜单中选择「存储视频」</small><button id=refresh>↻ 刷新历史</button><b id=sum></b><a class=right href="https://apimodels.app/zh/console/records" target=_blank rel=noopener>平台记录 ↗</a></div><div id=list></div><div class=pages><button id=prev>上一页</button><span id=num></span><button id=next>下一页</button></div><small id=fx></small> <a class=flat href="https://www.exchangerate-api.com" target=_blank rel=noopener>ExchangeRate-API</a></section></main><dialog id=dlg><h2>设置 API 密钥</h2>建议使用单独设置限额的密钥，仅在本机浏览器保存。密钥仅发往 APIMODELS。请勿使用公用设备。<input type=password autocomplete=off id=secret placeholder="sk_…"><div class=row><a href="https://apimodels.app/zh/console/api-keys" target=_blank rel=noopener>获取密钥 ↗</a><button id=remove hidden>删除本机密钥</button><button class=right id=cancel>取消</button><button id=ok>保存</button></div><small id=warning></small></dialog>
 <dialog id=pairdlg><div class=row><strong>本机设置</strong><button id=closePrefs class=right>关闭 ×</button></div>
-<p>此设备的三个任务和续拍共用一套本地配置。换浏览器、换网址或清除网站数据后需要重新设置。</p>
-<button id=loadPack>导入提示词包</button> <input hidden type=file accept=".json,application/json" id=pack>
-<button id=forgetPack>移除提示词包</button>
-<p id=packState></p><hr><button id=setPhoto>设置默认照片</button> <input hidden type=file accept="image/*" id=localPhoto>
+<div class="row prefLine"><label for=pref0>任务 01 · 默认提示词</label><small class=right id=len0></small></div>
+<textarea class=localWords id=pref0 maxlength=8000 autocomplete=off autocorrect=off spellcheck=false placeholder="在这里粘贴任务 01 的默认提示词"></textarea>
+<div class="row prefLine"><label for=pref1>任务 02 · 默认提示词</label><small class=right id=len1></small></div>
+<textarea class=localWords id=pref1 maxlength=8000 autocomplete=off autocorrect=off spellcheck=false placeholder="在这里粘贴任务 02 的默认提示词"></textarea>
+<div class="row prefLine"><label for=pref2>任务 03 · 默认提示词</label><small class=right id=len2></small></div>
+<textarea class=localWords id=pref2 maxlength=8000 autocomplete=off autocorrect=off spellcheck=false placeholder="在这里粘贴任务 03 的默认提示词"></textarea>
+<div class="row prefActions"><button id=undoPref>撤销修改</button><button class=right id=savePref>保存默认提示词</button></div>
+<p id=prefMsg role=status></p><hr><button id=setPhoto>设置默认照片</button> <input hidden type=file accept="image/*" id=localPhoto>
 <button id=forgetPhoto>清除默认照片</button><p id=photoState></p>
 <small>仅保存在此设备。更换默认照片后，已有任务的素材不变。清除浏览器数据会丢失本机历史，请及时保存成片。</small></dialog>
 <dialog id=photoDialog><div class=row><strong>保存到照片</strong><button class=right id=photoClose>关闭 ×</button></div><p id=photoText></p><button id=retryShare hidden>打开分享菜单</button> <a id=fileInstead download="成片.mp4">存到文件</a></dialog>
@@ -58,7 +70,7 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 <p id=moreName></p><label>续拍时长 <select id=moreTime></select></label>
 <p id=moreCost style="color:#75eee0"></p>
 <div class=row><label for=moreWords>续拍提示词</label><button class=right id=moreReset>恢复默认</button></div>
-<textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="请先导入本机提示词包，或填写续拍要求"></textarea>
+<textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="填写续拍要求"></textarea>
 <small>只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。</small>
 <button id=moreSubmit class=promote>开始续拍</button></dialog>
-<script src="studio.js" defer></script></html>
+<script src="studio.js?v=20261218a" defer></script></html>

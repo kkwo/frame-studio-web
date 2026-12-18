@@ -62,33 +62,52 @@ async function jpeg(file){
 function configure(){
  const status=()=>{
   $('photoState').textContent=hasPhoto?'已设置本机默认照片':'未设置默认照片'
-  $('packState').textContent=defaults.tasks[0]?'已导入三个任务及续拍提示词':'尚未导入，可直接手写提示词'
   $('moreWords').defaultValue=defaults.more
  }
  status()
- $('closePrefs').onclick=()=>$('pairdlg').close()
- $('loadPack').onclick=()=>$('pack').click()
- $('setPhoto').onclick=()=>$('localPhoto').click()
- async function pack(next){
-  await put('defaults',next)
-  for(let i=0;i<3;i++){
-   const el=$('s'+i+'words'),unchanged=el.value===el.defaultValue
-   el.defaultValue=next.tasks[i]
-   if(unchanged||!el.value)el.value=el.defaultValue
-   el.oninput()
-  }
-  defaults=next;status()
+ const dlg=$('pairdlg'),notice=$('prefMsg')
+ const inputs=[0,1,2].map(i=>$('pref'+i))
+ let saving=false
+ const changed=()=>inputs.map((el,i)=>i).filter(i=>inputs[i].value!==defaults.tasks[i].replace(/\r\n?/g,'\n'))
+ function refresh(){
+  inputs.forEach((el,i)=>{$('len'+i).textContent=el.value.length+' / 8000';el.readOnly=saving})
+  $('savePref').disabled=$('undoPref').disabled=saving||!changed().length
+  notice.textContent=changed().length?'修改后请点击保存。':'仅保存在当前浏览器，保存时只更新改动过的任务。'
  }
- $('pack').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f)return
+ function reset(){
+  inputs.forEach((el,i)=>{el.value=defaults.tasks[i];el.scrollTop=0})
+  refresh()
+ }
+ inputs.forEach(el=>el.oninput=refresh)
+ $('pairing').onclick=()=>{reset();dlg.showModal();dlg.scrollTop=0}
+ $('undoPref').onclick=reset
+ function canClose(){return !saving&&(!changed().length||confirm('还有未保存的默认提示词，放弃修改吗？'))}
+ $('closePrefs').onclick=()=>{if(canClose())dlg.close()}
+ dlg.oncancel=e=>{if(!canClose())e.preventDefault()}
+ $('savePref').onclick=async()=>{
+  const ids=changed()
+  if(!ids.length||saving)return
+  const cleared=ids.filter(i=>!inputs[i].value.trim())
+  if(cleared.length&&!confirm('清除任务 '+cleared.map(i=>'0'+(i+1)).join('、')+' 的默认提示词？'))return
+  saving=true;refresh()
+  let result
   try{
-   if(f.size>200000)throw Error()
-   const data=JSON.parse(await f.text())
-   if(!Array.isArray(data.tasks)||data.tasks.length!==3||![...data.tasks,data.more].every(x=>typeof x==='string'&&x.trim()&&x.length<=8000))throw Error()
-   await pack({tasks:data.tasks,more:data.more})
-  }catch{$('packState').textContent='无法导入，请选择正确的 JSON 提示词包。'}
+   const next=await get('defaults')||emptyDefaults()
+   for(const i of ids)next.tasks[i]=cleared.includes(i)?'':inputs[i].value
+   await put('defaults',next)
+   let kept=false
+   for(const i of ids){
+    const el=$('s'+i+'words'),unchanged=el.value===el.defaultValue
+    inputs[i].value=defaults.tasks[i]=el.defaultValue=next.tasks[i]
+    if(unchanged)el.value=el.defaultValue
+    else if(el.value!==el.defaultValue)kept=true
+    el.oninput()
+   }
+   result='任务 '+ids.map(i=>'0'+(i+1)).join('、')+' 的默认提示词已保存。'+(kept?'已保留生成页草稿，点「恢复默认」可应用新词。':'')
+  }catch{result='保存失败，请检查浏览器存储空间后重试。'}
+  finally{saving=false;refresh();notice.textContent=result}
  }
- $('forgetPack').onclick=()=>pack(emptyDefaults())
+ $('setPhoto').onclick=()=>$('localPhoto').click()
  async function photo(f){
   await put('photo',f);hasPhoto=!!f;status()
   await Promise.all(panels.map(p=>p.resetPhoto()))
@@ -367,7 +386,7 @@ async function api(route,body){
  }
  if(route==='continue'){
   const clip=await get('out:'+obj.id),prompt=obj.prompt.trim()||defaults.more
-  if(!prompt)throw Error('请输入续拍提示词，或在本机设置中导入提示词包。')
+  if(!prompt)throw Error('请输入续拍提示词。')
   if(!clip||jobs.some(x=>!x.end&&x.continuedFrom===obj.id))throw Error('成片不可用或正在续拍')
   return createJob({slot:obj.slot,continuedFrom:obj.id,quality:parent.quality||'480P',seconds:obj.duration,inputSeconds:2,totalSeconds:+((parent.totalSeconds||parent.seconds)+obj.duration).toFixed(3),name:'续拍 · '+parent.name.replace(/^续拍 · /,'')},{clip,prompt,ratio:'adaptive',images:[]})
  }
@@ -382,7 +401,7 @@ let out
 $('settings').onclick=()=>$('dlg').showModal()
 $('settings').hidden=mobile
 $('pairing').hidden=mobile
-$('pairing').onclick=()=>$('pairdlg').showModal()
+
 function displayKey(ready){
  $('settings').textContent=ready?'✓ 密钥已保存':'⚙ API 密钥'
  $('remove').hidden=!ready

@@ -286,6 +286,7 @@ const adapters={
   records:true
  },
  siray:{
+  online:true,
   async balance(){
    const data=await cloud('account/balance')
    if(!Number.isFinite(data.available_balance))throw Error('未返回可用余额')
@@ -303,7 +304,7 @@ const adapters={
   },
   async submit(r,token,p){
    const body={model:p.model,prompt:p.prompt,size:p.resolution.toLowerCase(),duration:p.duration,
-    aspect_ratio:p.ratio,audio_enable:p.audio,prompt_expansion_enable:false,videos:p.reference_video_urls,images:p.reference_image_urls}
+    aspect_ratio:p.ratio,audio_enable:true,prompt_expansion_enable:false,videos:p.reference_video_urls,images:p.reference_image_urls}
    const result=await cloud(endpoint,body,token,r)
    return {taskId:result.task_id}
   },
@@ -418,6 +419,63 @@ async function retryJob(j,slot,confirmed){
  await update(j,{state:'等待中',end:null,start:now(),error:'',uncertain:false})
  launch(j)
 }
+function sirayVideo(value){
+ try{
+  const u=new URL(value)
+  if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&adapters.siray.accepts(u.hostname))return u.href
+ }catch{}
+}
+async function finishOnline(j,url){
+ const cloudUrl=sirayVideo(url)
+ if(!cloudUrl)throw Error('云端播放地址不可用，请按原任务编号刷新')
+ const done={...j,cloudUrl,state:'已完成',end:j.end||now(),error:'',detail:'',uncertain:false}
+ delete done.manual
+ await put('job:'+j.id,done)
+ delete j.manual
+ Object.assign(j,done)
+}
+// Upgrade only confirmed Siray outputs. Leave local files and other providers untouched.
+for(const j of jobs){
+ if(j.end&&j.task&&j.manual&&adapter(routeOf(j)).online&&sirayVideo(j.manual)&&
+    ['云端已完成 · 待导入','下载失败'].includes(j.state)&&!await get('out:'+j.id))await finishOnline(j,j.manual)
+}
+async function refreshMovie(j){
+ const r=routeOf(j),token=keys[r.provider]
+ if(!token)throw Error('请先设置 Siray 密钥')
+ const data=await adapter(r).query(r,token,j.task)
+ const url=sirayVideo(data.resultUrls?.[0])
+ if(data.state!=='completed'||!url)throw Error('原任务暂无可用成片，请检查平台记录。')
+ if(find(j.id)===j)await update(j,{cloudUrl:url})
+ return url
+}
+const converting=new Set()
+async function saveLocal(j,file,mix){
+ if(!j.cloudUrl||!j.task||converting.has(j.id))return
+ converting.add(j.id)
+ try{
+  const info=await inspect(file)
+  if(j.seconds&&Math.abs(info.d-Math.round(j.seconds))>1.1)throw Error('视频时长不匹配，请选择这条任务下载的成片。')
+  const duration=j.seconds||info.d
+  let result=file,note='已保存到本机 · 云端音轨'
+  if(mix){
+   const source=await get('src:'+j.id)
+   if(!source?.clip)throw Error('本机没有原始素材，无法合成。')
+   const processed=await processVideo(j.continuedFrom?'join':'mix',[source.clip,file],duration,j.inputSeconds||duration)
+   result=processed.file;note=processed.note||'已在本机合成原声'
+   await inspect(result)
+  }
+  const bytes=await packFile(result)
+  if(find(j.id)!==j)return
+  const done={...j,localCopy:true,seconds:duration,audioNote:note}
+  await transaction(s=>{s.put(bytes,'out:'+j.id);s.put(done,'job:'+j.id)},true)
+  Object.assign(j,done)
+  if(urls.has(j.id))URL.revokeObjectURL(urls.get(j.id))
+  urls.set(j.id,URL.createObjectURL(result))
+  if(cacheId===j.id)cacheId=''
+  await sync()
+ }finally{converting.delete(j.id)}
+}
+
 async function manualFile(id,file){
  const j=find(id);if(!j?.manual||!j.task||!j.end||j.state==='生成失败')throw Error('任务状态已改变')
  await inspect(file);await put('raw:'+id,file)
@@ -479,8 +537,9 @@ async function executeJob(j){
    }
    if(data.state!=='completed'){j.detail=data.state==='queued'?'排队中':'生成中';await sleep(10000);continue}
    if(data.costTime)j.cloud=+data.costTime/1000
-   await stage(j,'下载成片')
    const url=data.resultUrls?.[0]
+   if(service.online)return await finishOnline(j,url)
+   await stage(j,'下载成片')
    try{raw=await fetchMedia(url,service);await inspect(raw)}
    catch{
     if(typeof url==='string'&&/^https:\/\//.test(url))j.manual=url
@@ -533,7 +592,7 @@ async function api(route,body){
   const n=Math.min(page,Math.ceil(done.length/10)||1)
   const visible=done.slice((n-1)*10,n*10)
   for(const [id,url] of urls)if(id!==playing&&!visible.some(j=>j.id===id)){URL.revokeObjectURL(url);urls.delete(id)}
-  for(const j of visible)if(!urls.has(j.id)){const f=await get('out:'+j.id);if(f)urls.set(j.id,URL.createObjectURL(f))}
+  for(const j of visible)if((!j.cloudUrl||j.localCopy)&&!urls.has(j.id)){const f=await get('out:'+j.id);if(f)urls.set(j.id,URL.createObjectURL(f))}
   return {jobs,now:now(),...fx}
  }
  if(route==='file')return get('out:'+body)
@@ -713,19 +772,62 @@ async function photos(j,button){
  await openShare(false)
  }catch{guide(fallback)}finally{button.textContent=original;delete button.dataset.loading}
 }
+function cloudActions(c,j,v){
+ const tools=node(c,'div','');tools.className='cloudTools'
+ const link=node(tools,'a','下载云端成片')
+ link.href=j.cloudUrl;link.target='_blank';link.rel='noopener noreferrer'
+ const refresh=node(tools,'button','刷新链接')
+ const info=node(c,'small','打开成片后，点分享 → 存储到“文件”。云端链接可能过期，请及时下载。')
+ if(!j.localCopy){
+  v.onerror=()=>{info.textContent='云端视频暂时无法播放，请刷新链接或打开云端成片。'}
+ }
+ refresh.onclick=async()=>{
+  refresh.disabled=true
+  try{
+   const url=await refreshMovie(j)
+   link.href=url
+   if(!j.localCopy){v.src=url;v.load()}
+   info.textContent='已重新查询原任务，不会重复生成。'
+  }catch(e){info.textContent=e.message}finally{refresh.disabled=false}
+ }
+ function addImport(label,mix){
+  const button=node(tools,'button',label)
+  const input=node(c,'input','');input.type='file';input.accept='video/*';input.hidden=true
+  button.onclick=()=>input.click()
+  input.onchange=async()=>{
+   const file=input.files[0];input.value=''
+   if(!file||converting.has(j.id))return
+   if(j.localCopy&&!confirm('替换这条记录的本机版本？云端成片不受影响。'))return
+   info.textContent=mix?'正在本机处理，请保持页面打开…':'正在存入本机…'
+   try{await saveLocal(j,file,mix)}catch(e){info.textContent=e.message}
+  }
+ }
+ if(!j.localCopy&&!j.continuedFrom)addImport('导入到本机',false)
+ if(j.cached)addImport(j.continuedFrom?'导入并拼接续拍': '本地合成原声',true)
+ node(c,'small',j.continuedFrom?'云端为新增片段。选择下载的片段，在本机与原成片拼接。':'本地合成时请选择已下载的云端成片，原声取自本机缓存。')
+}
+
+const remoteOnly=j=>!!j.cloudUrl&&!j.localCopy
+const videoSource=j=>remoteOnly(j)?j.cloudUrl:urlOf(j.id)
 async function play(j){
  playing=j.id
  document.querySelectorAll('article video').forEach(v=>v.pause())
  $('previewName').textContent=j.name
- $('save').href=urlOf(j.id)
- $('save').hidden=ios
- $('share').hidden=!ios&&!navigator.canShare
+ const online=remoteOnly(j)
+ $('save').href=videoSource(j)
+ $('save').target=online?'_blank':'_self'
+ $('save').rel='noreferrer'
+ $('save').textContent=online?'打开云端成片':'下载 MP4 ↓'
+ if(online)$('save').removeAttribute('download')
+ else $('save').download='人物替换.mp4'
+ $('save').hidden=ios&&!online
+ $('share').hidden=online||(!ios&&!navigator.canShare)
  $('share').textContent=ios?'保存到照片':'分享 / 存储视频'
  $('share').onclick=()=>photos(j,$('share'))
- $('result').src=urlOf(j.id)
+ $('result').src=videoSource(j)
  $('done').showModal()
  $('result').play().catch(()=>{})
- if(ios&&navigator.canShare)prepare(j)
+ if(!online&&ios&&navigator.canShare)prepare(j)
 }
 let page=1,stamp='',selected=0,latest,firstId='',panels=[]
 function select(i){
@@ -771,6 +873,7 @@ function render(x){
 }
 for(let n=2;n<=28;n++)$('moreTime').add(new Option(n+' 秒',String(n)))
 function showContinue(j){
+ $('joinHint').textContent=adapter(routeOf(j)).online?'云端先播放新增片段，下载后选择「导入并拼接续拍」。':'只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。'
  const box=$('continueDlg'),duration=$('moreTime'),words=$('moreWords'),submit=$('moreSubmit')
  const q=j.quality||'480P',seconds=j.totalSeconds||j.seconds
  $('moreName').textContent=j.name+' · '+q+' · '+seconds+' 秒'
@@ -797,9 +900,10 @@ function cards(list,shown){
  for(let j of shown){
  let c=node(list,'article',''),ok=j.state==='已完成'||j.raw
  if(ok){
- let v=node(c,'video','');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=urlOf(j.id)+'#t=0.01'
+ let v=node(c,'video','');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=videoSource(j)+'#t=0.01'
  }
  if(j.trial||j.parent)node(c,'div',j.trial?'测试片 · 前 2 秒':'正式成片').className='typeTag'
+ if(remoteOnly(j))node(c,'small',j.continuedFrom?'云端播放 · 续拍片段':'云端播放 · 云端音轨').className='typeTag'
  if(j.audioNote)node(c,'small',j.audioNote)
  if(j.continuedFrom)node(c,'small','末 2 秒参考 · 新增 '+j.seconds+' 秒')
  else if(j.inputSeconds)node(c,'small','上传 '+j.inputSeconds+' 秒 → 输出 '+j.seconds+' 秒')
@@ -807,7 +911,7 @@ function cards(list,shown){
  node(c,'small',new Date(j.created*1000).toLocaleString()+' · '+j.state)
  if(ok&&j.estimate&&j.end>j.start&&j.cloud&&j.end-j.start>=j.cloud)node(c,'small','总耗时 '+fmt(Math.round(j.end-j.start))+' · 其中云端 '+fmt(Math.round(j.cloud)))
  let m=node(c,'div','');m.className='metrics'
- for(let [name,value] of [['时长',j.seconds?+(j.raw?j.seconds:(j.totalSeconds||j.seconds)).toFixed(3)+' 秒':'—'],[j.cloud?'生成耗时':'处理耗时',j.cloud?fmt(Math.round(j.cloud)):j.start?fmt(j.end-j.start):'—'],[j.cost!=null?'实扣':j.uncertain?'待核对':'费用',j.cost!=null?money(j.cost):j.uncertain?'未知':j.state==='上传失败'?'未提交':j.task?'待核账':'—']]){
+ for(let [name,value] of [['时长',j.seconds?+(j.raw||remoteOnly(j)?j.seconds:(j.totalSeconds||j.seconds)).toFixed(3)+' 秒':'—'],[j.cloud?'生成耗时':'处理耗时',j.cloud?fmt(Math.round(j.cloud)):j.start?fmt(j.end-j.start):'—'],[j.cost!=null?'实扣':j.uncertain?'待核对':'费用',j.cost!=null?money(j.cost):j.uncertain?'未知':j.state==='上传失败'?'未提交':j.task?'待核账':'—']]){
  let cell=node(m,'div','');node(cell,'small',name);node(cell,'div',value)
  }
  let r=node(c,'div','');r.className='actions'
@@ -815,18 +919,22 @@ function cards(list,shown){
  view.disabled=!ok;del.className='danger'
  if(ok){
  view.onclick=()=>{c.querySelector('video').pause();play(j)}
+ if(remoteOnly(j)){save.remove();r.style.gridTemplateColumns='1fr 1fr'}else{
  if(ios){
  save.textContent='存到照片';save.style.color='#66e6d8'
  save.onpointerdown=()=>{if(navigator.canShare)prepare(j)}
  save.onclick=e=>{e.preventDefault();photos(j,save)}
  }
  save.href=urlOf(j.id);save.download=j.name.replace(/\.[^.]+$/,'')+'-成片.mp4'
+ }
  }else {save.remove();view.remove()}
+ if(j.cloudUrl)cloudActions(c,j,c.querySelector('video'))
  del.onclick=async()=>{
+ if(converting.has(j.id))return alert('请等待本机处理完成')
  if(!confirm('删除「'+j.name+'」？将永久删除此设备上的记录、视频和该任务的原始素材，不影响云端。'))return
  try{await api('delete',j.id);if(cacheId===j.id){cacheId='';pendingFile=null;}if(localStorage.lastTask===j.task)localStorage.removeItem('lastTask');if(playing===j.id){$('done').close()}await sync()}catch(e){alert(e.message)}
  }
- if(!j.trial&&j.state==='已完成'){
+ if(!j.trial&&j.state==='已完成'&&!remoteOnly(j)){
   const more=node(c,'button','延长生成')
   more.className='promote'
   more.onclick=()=>{c.querySelector('video').pause();showContinue(j)}
@@ -932,7 +1040,7 @@ function update(){
  $('tip').style.color=d&&bad?'#ffa58e':''
  $('tip').textContent=!d?'选择原片后可调整时长。':bad?'请检查时长，输入与输出按整秒计费，合计最多 30 秒。':(i<d-.0005?'本机仅将前 '+i+' 秒上传云端。':'上传完整原片。')+'输出最长 '+(30-Math.ceil(i))+' 秒。测试固定取前 2 秒，转正式时沿用上方设置。'
  const prediction=bad?null:forecast(o,$('quality').value)
- $('note').textContent=bad?'选择原片并设置有效时长后显示费用。':(prediction?'预计云端耗时 '+fmt(prediction.time)+' · ':'')+'计费约 '+billed(i)+' 秒输入 + '+Math.round(o)+' 秒输出。'+(o>i?'智能延续原声 · 前 '+i+' 秒保留原声，后 '+ +(o-i).toFixed(3)+' 秒使用 AI 音轨。':'保留原声 · 按输出时长截取。')
+ $('note').textContent=bad?'选择原片并设置有效时长后显示费用。':(prediction?'预计云端耗时 '+fmt(prediction.time)+' · ':'')+'计费约 '+billed(i)+' 秒输入 + '+Math.round(o)+' 秒输出。'+(adapter(current()).online?'完成后直接播放云端音轨，可下载后在本机合成原声。':o>i?'智能延续原声 · 前 '+i+' 秒保留原声，后 '+ +(o-i).toFixed(3)+' 秒使用 AI 音轨。':'保留原声 · 按输出时长截取。')
 }
 window.addEventListener('modelchange',()=>{if(slot===selected)update()})
 $('quality').onchange=update

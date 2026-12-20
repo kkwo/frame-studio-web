@@ -1,5 +1,111 @@
 'use strict'
 ;(async()=>{
+const catalog={
+  "apimodels": {
+    "name": "APIMODELS",
+    "adapter": "apimodels",
+    "base": "https://api.apimodels.app/v1/",
+    "console": "https://apimodels.app/zh/console/records",
+    "keys": "https://apimodels.app/zh/console/api-keys",
+    "models": {
+      "wan-3.0-spicy": {
+        "name": "Wan 3.0 Spicy · 标准版",
+        "prices": {
+          "480P": 0.06,
+          "720P": 0.12,
+          "1080P": 0.24
+        },
+        "inputCap": 15,
+        "service": "ref2v",
+        "mode": "standard"
+      },
+      "wan-3.0-spicy:prime": {
+        "name": "Wan 3.0 Spicy · Prime",
+        "prices": {
+          "480P": 0.096,
+          "720P": 0.196,
+          "1080P": 0.392
+        },
+        "inputCap": 15,
+        "service": "ref2v",
+        "mode": "prime",
+        "apiModel": "wan-3.0-spicy"
+      }
+    }
+  },
+  "siray": {
+    "name": "Siray AI",
+    "adapter": "siray",
+    "base": "https://api.siray.ai/v1/",
+    "console": "https://console.siray.ai/",
+    "keys": "https://console.siray.ai/",
+    "models": {
+      "alibaba/wan-3.0-ref2v-spicy": {
+        "name": "Wan 3.0 Ref2V Spicy · 标准版",
+        "prices": {
+          "480P": 0.045,
+          "720P": 0.09,
+          "1080P": 0.18
+        },
+        "inputCap": 5,
+        "service": "ref2v"
+      },
+      "alibaba/wan-3.0-ref2v-prime-spicy": {
+        "name": "Wan 3.0 Ref2V Spicy · Prime",
+        "prices": {
+          "480P": 0.06,
+          "720P": 0.12,
+          "1080P": 0.24
+        },
+        "inputCap": 5,
+        "service": "ref2v"
+      }
+    }
+  }
+}
+// These selectors belong to the reference-video editor only.
+const serviceId='ref2v'
+const serviceModels=p=>Object.entries(p.models).filter(([,m])=>m.service===serviceId)
+const providerBox=document.getElementById('provider'), modelBox=document.getElementById('model')
+const routeOf=j=>({provider:j.provider||'apimodels',model:j.model||'wan-3.0-spicy'})
+const current=()=>({provider:providerBox.value,model:modelBox.value})
+const spec=r=>catalog[r.provider].models[r.model]
+const sameRoute=(a,b)=>a.provider===b.provider&&a.model===b.model
+const routeName=r=>catalog[r.provider].name+' · '+spec(r).name
+const billed=(seconds,r=current())=>Math.min(catalog[r.provider].adapter==='siray'?Math.ceil(seconds):Math.round(seconds),spec(r).inputCap)
+const estimate=(i,o,q,r=current())=>(billed(i,r)+Math.round(o))*spec(r).prices[q]
+for(const [id,p] of Object.entries(catalog))if(serviceModels(p).length)providerBox.add(new Option(p.name,id))
+function loadModels(){
+ const p=catalog[providerBox.value]
+ modelBox.replaceChildren(...serviceModels(p).map(([id,m])=>new Option(m.name,id)))
+ document.querySelector('#dlg h2').textContent=p.name+' · API 密钥'
+ document.querySelector('#dlg a').href=p.keys
+ document.getElementById('records').href=p.console
+}
+function describeModel(){
+ const r=current(),m=spec(r)
+ modelBox.title=(m.apiModel||r.model)+(m.mode?' · mode='+m.mode:'')
+ document.getElementById('pricing').textContent=Object.entries(m.prices).map(([q,v])=>q+' $'+v+'/秒').join(' · ')+(catalog[r.provider].adapter==='siray'?' · 参考最多计费 '+m.inputCap+' 秒 · 输入不足整秒按进位预估':' · 输入与输出合计计费')
+ window.dispatchEvent(new Event('modelchange'))
+}
+// Only explicit editor choices change the default. Legacy jobs still use routeOf().
+const preferenceKey='frame-studio:'+location.pathname.replace(/index\.html$/,'')+':'+serviceId+':model'
+let preferredRoute={provider:'siray',model:'alibaba/wan-3.0-ref2v-spicy'}
+try{
+ const saved=JSON.parse(localStorage.getItem(preferenceKey))
+ if(saved&&catalog[saved.provider]?.models?.[saved.model]?.service===serviceId)
+  preferredRoute={provider:saved.provider,model:saved.model}
+}catch{}
+function rememberModel(){
+ preferredRoute=current()
+ try{localStorage.setItem(preferenceKey,JSON.stringify(preferredRoute))}catch{}
+}
+providerBox.value=preferredRoute.provider
+loadModels()
+modelBox.value=preferredRoute.model
+describeModel()
+modelBox.onchange=()=>{describeModel();rememberModel()}
+
 const now=()=>Date.now()/1000,uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('')
 const db=await new Promise((resolve,reject)=>{
  const r=indexedDB.open('studio-'+location.pathname.replace(/index\.html$/,''),1)
@@ -34,18 +140,26 @@ async function put(k,v){
 }
 const emptyDefaults=()=>({tasks:['','',''],more:''})
 let defaults=await get('defaults')||emptyDefaults(),hasPhoto=!!await get('photo'),key=''
+const keys={}
+const vaultId=p=>p==='apimodels'?'vault':'vault:'+p
 async function saveKey(value){
+ const p=current().provider
  if(value){
+  if(Object.entries(keys).some(([name,v])=>name!==p&&value===v))throw Error('该密钥已用于其他供应商，请核对。')
   if(!crypto.subtle)throw Error('此浏览器未提供安全存储，请使用可信 HTTPS 页面。')
   const aes=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,new TextEncoder().encode(value))
-  await put('vault',{aes,iv,cipher})
- }else await put('vault',undefined)
- key=value
+  await put(vaultId(p),{aes,iv,cipher})
+ }else await put(vaultId(p),undefined)
+ keys[p]=value
+ if(p===current().provider)key=value
 }
-const stored=await get('vault')
-if(stored)try{key=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:stored.iv},stored.aes,stored.cipher))}catch{}
+for(const p of Object.keys(catalog)){
+const stored=await get(vaultId(p))
+if(stored)try{keys[p]=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:stored.iv},stored.aes,stored.cipher))}catch{}
+}
+key=keys[current().provider]||''
 async function jpeg(file){
  const im=new Image(),url=URL.createObjectURL(file)
  try{
@@ -159,23 +273,73 @@ function processVideo(mode,files,len,inp){
  mediaQueue=job.catch(()=>{});return job
 }
 
-const endpoint='video/generations',base='https://api.apimodels.app/v1/'
+const adapters={
+ apimodels:{
+  balance:()=>cloud('balance'),
+  media:upload,
+  submit(r,token,p){
+   const variant=spec(r)
+   return cloud(endpoint,{...p,model:variant.apiModel||r.model,mode:variant.mode},token,r)
+  },
+  query:(r,token,id)=>cloud(endpoint+'?task_id='+encodeURIComponent(id),null,token,r),
+  accepts:host=>host==='r2.apimodels.app',
+  records:true
+ },
+ siray:{
+  async balance(){
+   const data=await cloud('account/balance')
+   if(!Number.isFinite(data.available_balance))throw Error('未返回可用余额')
+   return {balance:data.available_balance}
+  },
+  media(file,label,j){
+   if(!file||file.size>(file.type.startsWith('video/')?1e8:1e7))throw Error('素材过大')
+   j.detail='本地编码 · '+label
+   return new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>resolve(reader.result)
+    reader.onerror=()=>reject(Error('无法读取本地文件'))
+    reader.readAsDataURL(file)
+   })
+  },
+  async submit(r,token,p){
+   const body={model:p.model,prompt:p.prompt,size:p.resolution.toLowerCase(),duration:p.duration,
+    aspect_ratio:p.ratio,audio_enable:p.audio,prompt_expansion_enable:false,videos:p.reference_video_urls,images:p.reference_image_urls}
+   const result=await cloud(endpoint,body,token,r)
+   return {taskId:result.task_id}
+  },
+  async query(r,token,id){
+   const d=await cloud(endpoint+'/'+encodeURIComponent(id),null,token,r)
+   const state={SUCCESS:'completed',FAILURE:'failed',IN_PROGRESS:'running',NOT_START:'queued',QUEUED:'queued',SUBMITTED:'queued'}[d.status]
+   if(!state)throw Error('无法识别任务状态')
+   return {state,resultUrls:d.outputs,failMsg:d.fail_reason,failCode:d.fail_code,costTime:d.finish_time>d.start_time?(d.finish_time-d.start_time)*1000:0}
+  },
+  accepts:host=>host.endsWith('.siray.ai')
+ }
+}
+const adapter=r=>adapters[catalog[r.provider].adapter]
+function requireCurrent(j){
+ const r=routeOf(j)
+ if(!sameRoute(r,current()))throw Error('请先选择原任务的 '+routeName(r))
+}
+
+const endpoint='video/generations'
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-const prices={'480P':.06,'720P':.12,'1080P':.24}
 const jobs=await transaction(s=>s.getAll(IDBKeyRange.bound('job:','job:~')))
 jobs.sort((a,b)=>b.created-a.created)
 let fx=await get('fx')||{rate:6.707307,date:'参考汇率'}
 const urls=new Map(),urlOf=id=>urls.get(id)
 const find=id=>jobs.find(j=>j.id===id)
-async function cloud(route,body,token=key){
+async function cloud(route,body,token=key,r=current()){
  if(!token)throw Error('请先设置 API 密钥')
  const headers={Authorization:'Bearer '+token}
  if(body){headers['Content-Type']='application/json';body=JSON.stringify(body)}
  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),120000)
  try{
-  const res=await fetch(base+route,{method:body?'POST':'GET',headers,body,signal:ac.signal,redirect:'error',credentials:'omit'})
+  const res=await fetch(catalog[r.provider].base+route,{method:body?'POST':'GET',headers,body,signal:ac.signal,redirect:'error',credentials:'omit'})
   const json=await res.json()
-  if(!res.ok||!json.data)throw Object.assign(Error(String(json.msg||json.message||'平台请求失败 '+res.status).replaceAll(token,'***').slice(0,180)),{rejected:res.status<500})
+  const siraySubmit=catalog[r.provider].adapter==='siray'&&route===endpoint&&body
+  if(res.ok&&siraySubmit&&json.task_id)return {task_id:json.task_id}
+  if(!res.ok||!json.data)throw Object.assign(Error(String(json.error?.message||json.msg||json.message||'平台请求失败 '+res.status).replaceAll(token,'***').slice(0,180)),{rejected:siraySubmit?(res.status>=400&&res.status<500&&res.status!==408)||!!json.fail_code:res.status<500})
   return json.data
  }finally{clearTimeout(timer)}
 }
@@ -187,7 +351,7 @@ async function upload(file,label,j,token){
  for(let attempt=0;attempt<3;attempt++){
   try{return await new Promise((resolve,reject)=>{
    const form=new FormData();form.append('file',file,'input.'+ext)
-   const x=new XMLHttpRequest();x.open('POST',base+'files')
+   const x=new XMLHttpRequest();x.open('POST',catalog[routeOf(j).provider].base+'files')
    x.setRequestHeader('Authorization','Bearer '+token);x.timeout=180000;x.responseType='json'
    x.upload.onprogress=e=>{if(e.lengthComputable){j.sent=e.loaded;j.total=e.total}}
    x.onload=()=>{
@@ -216,9 +380,9 @@ function free(slot){
 }
 async function createJob(fields,source){
  if(!key)throw Error('请先设置 API 密钥')
- const j={id:uid(),task:'',created:now(),state:'等待中',start:now(),end:null,cached:!!source,...fields}
+ const j={...current(),id:uid(),task:'',created:now(),state:'等待中',start:now(),end:null,cached:!!source,...fields}
  j.slot=free(j.slot)
- if(!j.task)j.estimate=(Math.round(j.seconds)+Math.round(j.inputSeconds))*prices[j.quality]
+ if(!j.task)j.estimate=estimate(j.inputSeconds,j.seconds,j.quality,routeOf(j))
  jobs.unshift(j)
  try{if(source)source=await packSource(source);await transaction(s=>{s.put(j,'job:'+j.id);if(source)s.put(source,'src:'+j.id)},true)}
  catch(e){jobs.splice(jobs.indexOf(j),1);throw e}
@@ -230,10 +394,11 @@ async function enqueue(f){
  const d=+f.get('seconds'),inp=+f.get('inputSeconds'),out=+f.get('outputSeconds'),quality=f.get('quality')||'480P'
  if(task){
   if(!/^[a-zA-Z0-9_-]{1,150}$/.test(task))throw Error('编号格式错误')
-  const old=jobs.find(x=>x.task===task)
+  const old=jobs.find(x=>x.task===task&&sameRoute(routeOf(x),current()))
   if(old){
    if(!old.end||old.state==='已完成')throw Error('任务已存在，请在进度或历史中查看。')
    if(old.state==='生成失败')throw Error('请从待处理列表确认是否重新付费。')
+   requireCurrent(old)
    if(clip&&!old.cached){await put('src:'+old.id,{clip});old.cached=true}
    return retryJob(old,slot,false)
   }
@@ -242,10 +407,11 @@ async function enqueue(f){
  const files={clip,images:f.getAll('photo'),prompt:f.get('prompt'),ratio:f.get('ratio')}
  if(!clip||!files.images.length||inp<2||inp>15||inp>d+.001||out<2||inp+Math.round(out)>30.001)throw Error('请检查输入、输出时长及素材')
  return createJob({slot,name:clip.name,trial,seconds:trial?2:out,inputSeconds:trial?2:inp,sourceSeconds:d,quality,
-   fullInput:inp,fullSeconds:out,fullEstimate:(Math.round(inp)+Math.round(out))*prices[quality]},files)
+   fullInput:inp,fullSeconds:out,fullEstimate:estimate(inp,out,quality)},files)
 }
 async function retryJob(j,slot,confirmed){
- if(!key||!j||!j.end||j.state==='已完成')throw Error('请检查密钥及任务状态')
+ if(!j||!j.end||j.state==='已完成')throw Error('请检查密钥及任务状态')
+ if(!j.task||!await get('raw:'+j.id)){requireCurrent(j);if(!key)throw Error('请先设置 API 密钥')}
  if((j.uncertain||j.state==='生成失败')&&!confirmed)throw Error('请核对平台记录后再试')
  j.slot=free(slot)
  if(j.state==='生成失败'){j.task='';delete j.cost;delete j.cloudStart}
@@ -253,29 +419,30 @@ async function retryJob(j,slot,confirmed){
  launch(j)
 }
 async function manualFile(id,file){
- const j=find(id);if(!j?.manual||!j.end)throw Error('任务状态已改变')
+ const j=find(id);if(!j?.manual||!j.task||!j.end||j.state==='生成失败')throw Error('任务状态已改变')
  await inspect(file);await put('raw:'+id,file)
  await retryJob(j,j.slot,false)
 }
 async function settle(j){
+ const r=routeOf(j);if(!adapter(r).records)return
  for(const ms of [0,20000,60000,180000]){
   if(ms)await sleep(ms)
-  if(!j.task||!key||j.cost!=null||!find(j.id))return
+  if(!j.task||!keys[r.provider]||j.cost!=null||!find(j.id))return
   try{
-   const rec=await cloud('records/'+encodeURIComponent(j.task))
+   const rec=await cloud('records/'+encodeURIComponent(j.task),null,keys[r.provider],r)
    if(rec.settled&&rec.credits!=null&&find(j.id)){await update(j,{cost:+rec.credits});sync();return}
   }catch{}
  }
 }
-async function fetchMedia(url){
+async function fetchMedia(url,service){
  const u=new URL(url)
- if(u.protocol!=='https:'||u.hostname!=='r2.apimodels.app')throw Error('成片来源需要手动确认')
+ if(u.protocol!=='https:'||!service.accepts(u.hostname))throw Error('成片来源需要手动确认')
  const r=await fetch(u,{credentials:'omit',referrerPolicy:'no-referrer'})
  if(!r.ok)throw Error('下载失败')
  return r.blob()
 }
 async function executeJob(j){
- const token=key,files=await get('src:'+j.id)
+ const r=routeOf(j),service=adapter(r),token=keys[r.provider],files=await get('src:'+j.id)
  let raw=await get('raw:'+j.id)
  if(!j.task){
   if(!files)throw Error('本机缺少原始素材。')
@@ -287,16 +454,16 @@ async function executeJob(j){
   }
   await stage(j,'上传素材')
   const images=[]
-  for(const image of files.images)images.push(await upload(image,'照片 '+(images.length+1)+'/'+files.images.length,j,token))
-  const url=await upload(clip,more?'成片末 2 秒':'参考视频',j,token)
+  for(const image of files.images)images.push(await service.media(image,'照片 '+(images.length+1)+'/'+files.images.length,j,token))
+  const url=await service.media(clip,more?'成片末 2 秒':'参考视频',j,token)
   const audio=more||j.inputSeconds<j.seconds
-  const payload={model:'wan-3.0-spicy',prompt:files.prompt,resolution:j.quality,duration:Math.round(j.seconds),ratio:files.ratio,audio,prompt_extend:false,reference_video_urls:[url]}
+  const payload={model:r.model,prompt:files.prompt,resolution:j.quality,duration:Math.round(j.seconds),ratio:files.ratio,audio,prompt_extend:false,reference_video_urls:[url]}
   if(!more)payload.reference_image_urls=images
   if(audio&&!more)payload.prompt+='\nContinue the original audio naturally after '+j.inputSeconds+' seconds, matching ambience, rhythm and voice. No new dialogue.'
-  if(key!==token)throw Error('密钥已更改，任务未提交')
+  if(keys[r.provider]!==token)throw Error('密钥已更改，任务未提交')
   await stage(j,'提交生成')
-  const result=await cloud(endpoint,payload,token)
-  if(!result.taskId)throw Error('未取得任务编号')
+  const result=await service.submit(r,token,payload)
+  if(typeof result.taskId!=='string'||!/^[a-zA-Z0-9_-]{1,150}$/.test(result.taskId))throw Error('未取得任务编号')
   await update(j,{task:result.taskId,cloudStart:now(),state:'云端生成'})
  }
  if(!raw){
@@ -304,7 +471,7 @@ async function executeJob(j){
   let failures=0
   for(;;){
    let data
-   try{data=await cloud(endpoint+'?task_id='+encodeURIComponent(j.task),null,token);failures=0}
+   try{data=await service.query(r,token,j.task);failures=0}
    catch(e){if(++failures>=4)throw e;j.detail='查询重试 '+failures+'/3';await sleep(8000);continue}
    if(data.state==='failed'){
     const reason=String(data.failMsg||data.failCode||'平台生成失败').slice(0,180)
@@ -314,10 +481,10 @@ async function executeJob(j){
    if(data.costTime)j.cloud=+data.costTime/1000
    await stage(j,'下载成片')
    const url=data.resultUrls?.[0]
-   try{raw=await fetchMedia(url);await inspect(raw)}
+   try{raw=await fetchMedia(url,service);await inspect(raw)}
    catch{
     if(typeof url==='string'&&/^https:\/\//.test(url))j.manual=url
-    throw Error('浏览器未能下载。可打开云端成片，下载后在这里导入，无需重复生成。')
+    throw Error('请打开云端成片，通过分享菜单存储到「文件」，再回到这里导入。原声合成在本机完成，无需重新生成。')
    }
    await put('raw:'+j.id,raw);break
   }
@@ -343,14 +510,14 @@ async function launch(j){
  try{await executeJob(j)}
  catch(e){
   const uncertain=j.state==='提交生成'&&!j.task&&!e.rejected
-  const state=uncertain?'提交结果未知':({'上传素材':'上传失败','提交生成':'提交失败','下载成片':'下载失败','合成原声':'合成失败','云端生成':'查询中断'}[j.state]||'准备失败')
+  const state=uncertain?'提交结果未知':({'上传素材':'上传失败','提交生成':'提交失败','下载成片':j.manual?'云端已完成 · 待导入':'下载失败','合成原声':'合成失败','云端生成':'查询中断'}[j.state]||'准备失败')
   await update(j,{state,end:now(),uncertain,error:String(e.message)+(uncertain?' · 请先核对平台记录，避免重复付费。':'')})
  }finally{live.delete(j.id);if(j.task)settle(j);sync()}
 }
 async function resume(){
  for(const j of jobs){
   if(j.end){if(j.task&&j.cost==null&&j.end>now()-86400)settle(j);continue}
-  if(j.task&&key)launch(j)
+  if(j.task&&keys[routeOf(j).provider])launch(j)
   else await update(j,{end:now(),uncertain:j.state==='提交生成',state:'服务中断',error:'页面关闭前任务中断，请核对平台记录后恢复。'})
  }
  sync()
@@ -359,7 +526,7 @@ async function resume(){
  }).catch(()=>{})
 }
 async function api(route,body){
- if(route==='balance'){if(!key)throw Error('请设置密钥');return cloud('balance')}
+ if(route==='balance'){if(!key)throw Error('请设置密钥');return adapter(current()).balance()}
  if(route==='history'){
   const done=jobs.filter(j=>j.state==='已完成').sort((a,b)=>b.end-a.end)
   if(firstId&&done[0]?.id!==firstId&&done.some(j=>j.id===firstId))page=1
@@ -378,17 +545,18 @@ async function api(route,body){
  if(!key)throw Error('请先设置 API 密钥')
  const obj=JSON.parse(body),parent=find(obj.id)
  if(!parent)throw Error('本机没有找到该任务')
+ requireCurrent(parent)
  if(route==='retry')return retryJob(parent,obj.slot,obj.confirmed)
  if(route==='promote'){
   const source=await get('src:'+obj.id)
   if(!source||jobs.some(x=>x.parent===obj.id))throw Error('已提交或原始素材不存在')
-  return createJob({slot:obj.slot,parent:obj.id,name:parent.name,quality:parent.quality,seconds:parent.fullSeconds,inputSeconds:parent.fullInput,sourceSeconds:parent.sourceSeconds},source)
+  return createJob({...routeOf(parent),slot:obj.slot,parent:obj.id,name:parent.name,quality:parent.quality,seconds:parent.fullSeconds,inputSeconds:parent.fullInput,sourceSeconds:parent.sourceSeconds},source)
  }
  if(route==='continue'){
   const clip=await get('out:'+obj.id),prompt=obj.prompt.trim()||defaults.more
   if(!prompt)throw Error('请输入续拍提示词。')
   if(!clip||jobs.some(x=>!x.end&&x.continuedFrom===obj.id))throw Error('成片不可用或正在续拍')
-  return createJob({slot:obj.slot,continuedFrom:obj.id,quality:parent.quality||'480P',seconds:obj.duration,inputSeconds:2,totalSeconds:+((parent.totalSeconds||parent.seconds)+obj.duration).toFixed(3),name:'续拍 · '+parent.name.replace(/^续拍 · /,'')},{clip,prompt,ratio:'adaptive',images:[]})
+  return createJob({...routeOf(parent),slot:obj.slot,continuedFrom:obj.id,quality:parent.quality||'480P',seconds:obj.duration,inputSeconds:2,totalSeconds:+((parent.totalSeconds||parent.seconds)+obj.duration).toFixed(3),name:'续拍 · '+parent.name.replace(/^续拍 · /,'')},{clip,prompt,ratio:'adaptive',images:[]})
  }
  throw Error('未知操作')
 }
@@ -420,22 +588,53 @@ async function changeKey(remove){
 $('ok').onclick=()=>changeKey(false)
 $('remove').onclick=()=>changeKey(true)
 displayKey(!!key)
-let rate=6.707307,balance,historyData=[],last='',syncing=false,playing='',busy=false
+let rate=6.707307,balance,historyData=[],last='',syncing=false,playing=''
 const money=n=>'¥'+(n*rate).toFixed(2)
+let balanceVersion=0
+const balanceText=()=> '可用余额 $'+balance.toFixed(2)+' · '+money(balance)+' ↻'
 async function refreshBalance(){
- if(!key){$('bal').textContent='查询余额';return}if(busy)return;busy=true
- try{balance=(await api('balance')).balance;$('bal').textContent='余额 '+money(balance)+' ↻'}
- catch(e){$('bal').textContent='余额未获取 ↻';$('bal').title=e.message}
- finally{busy=false}
+ const ticket=++balanceVersion
+ const target=current().provider
+ const button=$('bal')
+ button.title=catalog[target].name+' · 刷新余额'
+ button.onclick=refreshBalance
+ try{
+  const ready=!!key
+  if(ticket!==balanceVersion)return
+  displayKey(ready)
+  if(!ready){
+   balance=null
+   button.textContent=mobile?'请在 Mac 设置密钥':'设置密钥查看余额'
+   if(!mobile)button.onclick=()=>$('dlg').showModal()
+   return
+  }
+  const result=await api('balance')
+  if(ticket!==balanceVersion)return
+  if(!Number.isFinite(result.balance))throw Error('无余额数据')
+  balance=result.balance
+  button.textContent=balanceText()
+ }catch(e){
+  if(ticket!==balanceVersion)return
+  balance=null;button.textContent='余额未获取 ↻';button.title=e.message
+ }
 }
-$('bal').onclick=refreshBalance
-function forecast(seconds,quality){
+function activateProvider(r){
+ providerBox.value=r.provider
+ loadModels()
+ if(r.model)modelBox.value=r.model
+ describeModel()
+ balance=null;$('bal').textContent='余额查询中…'
+ key=keys[current().provider]||'';displayKey(!!key)
+ refreshBalance()
+}
+providerBox.onchange=()=>{activateProvider({provider:providerBox.value});rememberModel()}
+function forecast(seconds,quality,r=current()){
  const duration=Math.round(seconds)
  if(!duration)return null
  const groups=new Map()
  for(const j of historyData){
   const n=Math.round(j.seconds)
-  if(j.state!=='已完成'||!(j.cloud>0)||!n||j.quality!==quality)continue
+  if(!sameRoute(routeOf(j),r)||j.state!=='已完成'||!(j.cloud>0)||!n||j.quality!==quality)continue
   if(!groups.has(n))groups.set(n,[])
   if(groups.get(n).length<10)groups.get(n).push(j.cloud)
  }
@@ -457,7 +656,7 @@ function forecast(seconds,quality){
  return {time:Math.round(anchor.t+(duration-anchor.d)*slope),count:points.reduce((a,p)=>a+p.n,0),kind:'区间外推，仅供参考'}
 }
 function cloudEta(j,now){
- const e=forecast(j.seconds,j.quality)
+ const e=forecast(j.seconds,j.quality,routeOf(j))
  const id='cloud-start-'+j.id
  if(!localStorage.getItem(id))localStorage.setItem(id,now)
  const start=j.cloudStart||Number(localStorage.getItem(id))
@@ -530,20 +729,28 @@ async function play(j){
 }
 let page=1,stamp='',selected=0,latest,firstId='',panels=[]
 function select(i){
+ if(panels[selected])panels[selected].routing=current()
  selected=i
+ const group=$('providerGroup')
+ panels[i].root.querySelector('footer').prepend(group)
+ group.hidden=false
+ activateProvider(panels[i].routing||preferredRoute)
  panels.forEach((p,k)=>{p.root.hidden=i!==k;p.btn.setAttribute('aria-selected',i===k)})
 }
 function render(x){
  latest=x;rate=x.rate
- if(balance!=null)$('bal').textContent='余额 '+money(balance)+' ↻'
+ if(balance!=null)$('bal').textContent=balanceText()
  panels.forEach((p,k)=>p.draw(x.jobs.find(j=>j.slot===k&&!j.end),x))
  let done=x.jobs.filter(j=>j.end).sort((a,b)=>b.end-a.end)
  let pending=done.filter(j=>j.state!=='已完成')
  done=done.filter(j=>j.state==='已完成')
+ const imports=pending.filter(j=>j.manual).map(j=>j.id).join(',')
+ if(imports&&$('pendingBox').dataset.imports!==imports)$('pendingBox').open=true
+ $('pendingBox').dataset.imports=imports
  $('pendingBox').hidden=!pending.length
  $('pendingTitle').textContent='待处理 '+pending.length+' 条 · 可直接恢复或重试 '+pending.filter(j=>j.state!=='审核拒绝'&&(j.cached||j.task&&j.state!=='生成失败')).length+' 条'
  let paid=done.filter(j=>j.cost!=null)
- $('sum').textContent=done.length+' 条 · 已结算 '+money(paid.reduce((a,j)=>a+j.cost,0))
+ $('sum').textContent=done.length+' 条 · '+(paid.length?'已结算 '+money(paid.reduce((a,j)=>a+j.cost,0)):'暂无实扣数据')+(done.length>paid.length?' · 待核账 '+(done.length-paid.length)+' 条':'')
  $('fx').textContent=x.date+' · 1 美元 ≈ '+rate.toFixed(4)+' 元 · 平台按美元结算'
  $('basis').textContent='云端耗时优先参考同分辨率、同秒数的成功记录，没有同秒数记录时参考相邻时长。上传、下载和原声处理另计。'
  
@@ -572,7 +779,7 @@ function showContinue(j){
  duration.value='5'
  words.value=words.defaultValue
  duration.onchange=()=>{
-  const d=+duration.value,cost=({ '480P':.06,'720P':.12,'1080P':.24 })[q]*(d+2)
+  const d=+duration.value,cost=estimate(2,d,q,routeOf(j))
   $('moreCost').textContent='合成后 '+ +(seconds+d).toFixed(3)+' 秒 · 预计 '+money(cost)+'（参考 2 秒 + 新增 '+d+' 秒）'
  }
  duration.onchange()
@@ -596,7 +803,7 @@ function cards(list,shown){
  if(j.audioNote)node(c,'small',j.audioNote)
  if(j.continuedFrom)node(c,'small','末 2 秒参考 · 新增 '+j.seconds+' 秒')
  else if(j.inputSeconds)node(c,'small','上传 '+j.inputSeconds+' 秒 → 输出 '+j.seconds+' 秒')
- let title=node(c,'strong',j.name);title.title=j.name
+ let title=node(c,'strong',j.name);title.title=j.name;node(c,'small',routeName(routeOf(j))+(j.cost==null&&j.estimate!=null?' · 预估 '+money(j.estimate):''))
  node(c,'small',new Date(j.created*1000).toLocaleString()+' · '+j.state)
  if(ok&&j.estimate&&j.end>j.start&&j.cloud&&j.end-j.start>=j.cloud)node(c,'small','总耗时 '+fmt(Math.round(j.end-j.start))+' · 其中云端 '+fmt(Math.round(j.cloud)))
  let m=node(c,'div','');m.className='metrics'
@@ -645,7 +852,7 @@ function cards(list,shown){
  if(!ok||j.raw){
   const reissue=j.state==='生成失败',known=j.task&&!reissue
   if(j.state!=='审核拒绝'&&(known||j.cached)){
-   let retry=node(c,'button',known?'恢复原任务':j.uncertain?'核对后重试':reissue?'重新生成':'重试上传')
+   let retry=node(c,'button',known?(j.manual?'重新获取下载链接':'恢复原任务'):j.uncertain?'核对后重试':reissue?'重新生成':'重试上传')
    retry.className='retry'
    retry.onclick=async()=>{
     const confirmed=!!(reissue||j.uncertain)
@@ -658,7 +865,7 @@ function cards(list,shown){
   if(j.cached)node(c,'small','本机已保留原始素材和参数。');else if(!j.task)node(c,'small','无素材缓存，需重新选择文件。')
  }
  if(j.task){let details=node(c,'details','');node(details,'summary',(j.quality||'视频')+' · 任务编号');node(details,'small',j.task)
- if(j.state!=='已完成'&&!j.trial&&!j.continuedFrom)node(details,'button','恢复到当前页签').onclick=()=>panels[selected].recover(j.task)}
+ if(j.state!=='已完成'&&!j.trial&&!j.continuedFrom)node(details,'button','恢复到当前页签').onclick=()=>{activateProvider(routeOf(j));panels[selected].recover(j.task)}}
  }
 }
 $('prev').onclick=()=>{page--;sync()}
@@ -668,7 +875,7 @@ async function sync(){
  if(syncing)return;syncing=true
  try{
  let x=await api('history'),k=JSON.stringify(x.jobs.map(j=>[j.id,j.state,j.cost]))
- if(k!==last){refreshBalance();last=k}
+ if(k!==last){if(last)refreshBalance();last=k}
  historyData=x.jobs;render(x)
  }catch(e){$('basis').textContent=e.message}finally{syncing=false}
 }
@@ -719,14 +926,15 @@ $('ins').onchange=()=>{
 }
 $('outs').onchange=update
 function update(){
- const i=+$('ins').value,o=+$('outs').value,unit=[.06,.12,.24][$('quality').selectedIndex],bad=!d||invalidTime()
+ const i=+$('ins').value,o=+$('outs').value,bad=!d||invalidTime()
  $('time').textContent=d?'原片 '+Number(d.toFixed(3))+' 秒':'跟随原片'
- $('price').textContent=bad?'预计 ¥ —':'正式预计 '+money((Math.round(i)+Math.round(o))*unit)
+ $('price').textContent=bad?'预计 ¥ —':'正式预计 '+money(estimate(i,o,$('quality').value))
  $('tip').style.color=d&&bad?'#ffa58e':''
  $('tip').textContent=!d?'选择原片后可调整时长。':bad?'请检查时长，输入与输出按整秒计费，合计最多 30 秒。':(i<d-.0005?'本机仅将前 '+i+' 秒上传云端。':'上传完整原片。')+'输出最长 '+(30-Math.ceil(i))+' 秒。测试固定取前 2 秒，转正式时沿用上方设置。'
  const prediction=bad?null:forecast(o,$('quality').value)
- $('note').textContent=bad?'选择原片并设置有效时长后显示费用。':(prediction?'预计云端耗时 '+fmt(prediction.time)+' · ':'')+'计费约 '+Math.round(i)+' 秒输入 + '+Math.round(o)+' 秒输出。'+(o>i?'智能延续原声 · 前 '+i+' 秒保留原声，后 '+ +(o-i).toFixed(3)+' 秒使用 AI 音轨。':'保留原声 · 按输出时长截取。')
+ $('note').textContent=bad?'选择原片并设置有效时长后显示费用。':(prediction?'预计云端耗时 '+fmt(prediction.time)+' · ':'')+'计费约 '+billed(i)+' 秒输入 + '+Math.round(o)+' 秒输出。'+(o>i?'智能延续原声 · 前 '+i+' 秒保留原声，后 '+ +(o-i).toFixed(3)+' 秒使用 AI 音轨。':'保留原声 · 按输出时长截取。')
 }
+window.addEventListener('modelchange',()=>{if(slot===selected)update()})
 $('quality').onchange=update
 let images=[],loading=0,seq=0
 async function useDefault(){
@@ -822,8 +1030,8 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
  const pct=upload&&j.total?Math.floor(j.sent/j.total*100):null
  if(pct===null)bar.removeAttribute('value');else bar.value=pct
  label.textContent=j.state+(pct===null?'':' · '+pct+'%')
- fileName.textContent=(j.trial?'测试 · ':j.parent?'正式 · ':'')+(j.detail||j.name);fileName.title=j.name
- const pred=forecast(j.seconds,j.quality)
+ fileName.textContent=catalog[routeOf(j).provider].name+' · '+(j.trial?'测试 · ':j.parent?'正式 · ':'')+(j.detail||j.name);fileName.title=j.name
+ const pred=forecast(j.seconds,j.quality,routeOf(j))
  eta.textContent='累计已用 '+fmt(elapsed)+' · '+(j.state==='云端生成'?cloudEta(j,x.now):upload&&pct===100?'等待平台确认':j.cloud?'云端实际 '+fmt(j.cloud):pred?'预计云端另需 '+fmt(pred.time):'等待平台状态')
  }
  function recover(id){$('task').value=id;$('resume').open=true;$('resume').scrollIntoView()}

@@ -789,11 +789,16 @@ function saveCloudPhoto(j,setup=false){
  $('runPhotos').href=target
  galleryHelp.showModal()
 }
-function cloudActions(c,j,v){
+function cloudActions(card,j,v){
+ const c=node(card,'details','')
+ c.className='cloudMore'
+ const summary=node(c,'summary','更多操作')
  const tools=node(c,'div','');tools.className='cloudTools'
- const gallery=node(tools,'button','保存云端视频到照片')
- gallery.className='gallery'
- gallery.onclick=()=>saveCloudPhoto(j)
+ if(j.localCopy){
+  const original=node(tools,'button','保存云端版本到照片')
+  original.className='gallery'
+  original.onclick=()=>saveCloudPhoto(j)
+ }
  const link=node(tools,'a','打开云端视频')
  link.href=j.cloudUrl;link.target='_blank';link.rel='noopener noreferrer'
  const refresh=node(tools,'button','刷新链接')
@@ -802,13 +807,14 @@ function cloudActions(c,j,v){
  setup.className='flat'
  setup.onclick=()=>saveCloudPhoto(j,true)
  if(!j.localCopy){
-  v.onerror=()=>{info.textContent='云端视频暂时无法播放，请刷新链接或打开云端成片。'}
+  v.onerror=()=>{summary.textContent='更多操作 · 播放异常，请刷新链接';info.textContent='云端视频暂时无法播放，请刷新链接或打开云端成片。'}
  }
  refresh.onclick=async()=>{
   refresh.disabled=true
   try{
    const url=await refreshMovie(j)
    link.href=url
+   summary.textContent='更多操作'
    if(!j.localCopy){v.src=url;v.load()}
    info.textContent='已重新查询原任务，不会重复生成。'
   }catch(e){info.textContent=e.message}finally{refresh.disabled=false}
@@ -942,7 +948,13 @@ function cards(list,shown){
  view.disabled=!ok;del.className='danger'
  if(ok){
  view.onclick=()=>{c.querySelector('video').pause();play(j)}
- if(remoteOnly(j)){save.remove();r.style.gridTemplateColumns='1fr 1fr'}else{
+ if(remoteOnly(j)){
+  const gallery=document.createElement('button')
+  gallery.className='gallery'
+  gallery.textContent='存到照片'
+  gallery.onclick=()=>saveCloudPhoto(j)
+  save.replaceWith(gallery)
+ }else{
  if(ios){
  save.textContent='存到照片';save.style.color='#66e6d8'
  save.onpointerdown=()=>{if(navigator.canShare)prepare(j)}

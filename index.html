@@ -48,7 +48,10 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 .cloudTools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px}
 .cloudTools>*{padding:9px 3px;font-size:14px;text-align:center}
 .cloudTools a{color:#75eee0}
-.cloudTools>*:last-child:nth-child(odd){grid-column:1/-1}
+.cloudMore summary{color:#75eee0;line-height:32px;margin-top:6px}
+.cloudMore .flat{padding:3px 0;color:#75eee0;min-height:32px}
+.actions .gallery{color:#081718;background:#71e7db;font-weight:600}
+.cloudTools>:not([hidden]):nth-child(odd of :not([hidden])):nth-last-child(1 of :not([hidden])){grid-column:1/-1}
 #galleryHelp{width:min(440px,92vw);text-align:left;padding:22px}
 #galleryHelp p{line-height:1.7}
 #galleryHelp a,.cloudTools .gallery{display:block;color:#081718;background:#71e7db;font-weight:600;text-align:center}
@@ -100,4 +103,4 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 <textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="填写续拍要求"></textarea>
 <small id=joinHint>只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。</small>
 <button id=moreSubmit class=promote>开始续拍</button></dialog>
-<script src="studio.js?v=20261220d" defer></script></html>
+<script src="studio.js?v=20261220e" defer></script></html>

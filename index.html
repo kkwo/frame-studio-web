@@ -49,6 +49,12 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 .cloudTools>*{padding:9px 3px;font-size:14px;text-align:center}
 .cloudTools a{color:#75eee0}
 .cloudTools>*:last-child:nth-child(odd){grid-column:1/-1}
+#galleryHelp{width:min(440px,92vw);text-align:left;padding:22px}
+#galleryHelp p{line-height:1.7}
+#galleryHelp a,.cloudTools .gallery{display:block;color:#081718;background:#71e7db;font-weight:600;text-align:center}
+#galleryHelp a{margin-top:14px}
+#galleryHelp #installPhotos{background:#2b3340;color:#71e7db}
+.cloudTools .gallery{grid-column:1/-1}
 </style>
 <header><strong id=symbol>◩</strong><h1>映像 · 人物替换</h1><button class=right id=pairing>本机设置</button><button id=settings>⚙　API 密钥</button></header>
 <div id=providerGroup hidden><select id=provider aria-label="供应商"></select><select id=model aria-label="模型"></select><button id=bal aria-live=polite>余额查询中…</button><small id=pricing></small></div>
@@ -77,6 +83,14 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 <p id=prefMsg role=status></p><hr><button id=setPhoto>设置默认照片</button> <input hidden type=file accept="image/*" id=localPhoto>
 <button id=forgetPhoto>清除默认照片</button><p id=photoState></p>
 <small>仅保存在此设备。更换默认照片后，已有任务的素材不变。清除浏览器数据会丢失本机历史，请及时保存成片。</small></dialog>
+<dialog id=galleryHelp aria-labelledby=galleryTitle>
+<div class=row><strong id=galleryTitle>保存到照片</strong><button id=galleryClose class=right>关闭 ×</button></div>
+<p>首次使用请在这台 iPad 上添加一次 <b>Frame Photos</b>，保留原名称。下载后在「文件」中打开它，选择「添加快捷指令」。</p>
+<a id=installPhotos href="./Frame%20Photos.shortcut" download="Frame Photos.shortcut">下载快捷指令</a>
+<p>添加后回到这里，点下方按钮。首次运行时，按提示允许连接 Siray 并添加到「照片」。</p>
+<small>只传入当前视频的链接，不传 API 密钥。快捷指令从 Siray 直接下载，保存云端音轨版本。</small>
+<a id=runPhotos rel=noreferrer>已添加，保存到照片</a>
+</dialog>
 <dialog id=photoDialog><div class=row><strong>保存到照片</strong><button class=right id=photoClose>关闭 ×</button></div><p id=photoText></p><button id=retryShare hidden>打开分享菜单</button> <a id=fileInstead download="成片.mp4">存到文件</a></dialog>
 <dialog id="continueDlg" style="text-align:left;width:min(540px,94%);padding:22px">
 <div class=row><strong>延长生成</strong><button class=right id=cancelMore>取消</button></div>
@@ -86,4 +100,4 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 <textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="填写续拍要求"></textarea>
 <small id=joinHint>只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。</small>
 <button id=moreSubmit class=promote>开始续拍</button></dialog>
-<script src="studio.js?v=20261220c" defer></script></html>
+<script src="studio.js?v=20261220d" defer></script></html>

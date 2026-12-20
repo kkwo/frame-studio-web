@@ -772,12 +772,35 @@ async function photos(j,button){
  await openShare(false)
  }catch{guide(fallback)}finally{button.textContent=original;delete button.dataset.loading}
 }
+const galleryFlag='frame-studio:photos-shortcut-v1'
+const galleryHelp=$('galleryHelp')
+$('galleryClose').onclick=()=>galleryHelp.close()
+$('runPhotos').onclick=()=>{
+ try{localStorage.setItem(galleryFlag,'1')}catch{}
+ galleryHelp.close()
+}
+function saveCloudPhoto(j,setup=false){
+ const url=sirayVideo(j.cloudUrl)
+ if(!url)return alert('请先刷新云端链接。')
+ const target='shortcuts://run-shortcut?name=Frame%20Photos&input=text&text='+encodeURIComponent(url)
+ let used=false
+ try{used=localStorage.getItem(galleryFlag)==='1'}catch{}
+ if(used&&!setup){location.href=target;return}
+ $('runPhotos').href=target
+ galleryHelp.showModal()
+}
 function cloudActions(c,j,v){
  const tools=node(c,'div','');tools.className='cloudTools'
- const link=node(tools,'a','下载云端成片')
+ const gallery=node(tools,'button','保存云端视频到照片')
+ gallery.className='gallery'
+ gallery.onclick=()=>saveCloudPhoto(j)
+ const link=node(tools,'a','打开云端视频')
  link.href=j.cloudUrl;link.target='_blank';link.rel='noopener noreferrer'
  const refresh=node(tools,'button','刷新链接')
- const info=node(c,'small','打开成片后，点分享 → 存储到“文件”。云端链接可能过期，请及时下载。')
+ const info=node(c,'small','云端链接可能过期，请及时保存。')
+ const setup=node(c,'button','快捷指令设置')
+ setup.className='flat'
+ setup.onclick=()=>saveCloudPhoto(j,true)
  if(!j.localCopy){
   v.onerror=()=>{info.textContent='云端视频暂时无法播放，请刷新链接或打开云端成片。'}
  }
@@ -821,9 +844,9 @@ async function play(j){
  if(online)$('save').removeAttribute('download')
  else $('save').download='人物替换.mp4'
  $('save').hidden=ios&&!online
- $('share').hidden=online||(!ios&&!navigator.canShare)
- $('share').textContent=ios?'保存到照片':'分享 / 存储视频'
- $('share').onclick=()=>photos(j,$('share'))
+ $('share').hidden=!online&&!ios&&!navigator.canShare
+ $('share').textContent=online?'保存到照片':ios?'保存到照片':'分享 / 存储视频'
+ $('share').onclick=()=>online?saveCloudPhoto(j):photos(j,$('share'))
  $('result').src=videoSource(j)
  $('done').showModal()
  $('result').play().catch(()=>{})

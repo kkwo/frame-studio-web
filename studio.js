@@ -61,6 +61,55 @@ const catalog={
         "service": "ref2v"
       }
     }
+  },
+  "gengen": {
+    "name": "GENGEN",
+    "adapter": "gengen",
+    "base": "https://gengen.farm/api/gengen/v1/",
+    "console": "https://gengen.farm/dashboard",
+    "keys": "https://gengen.farm/dashboard?section=apiKeys",
+    "models": {
+      "wan-3.0-spicy": {
+        "name": "Wan 3.0 Spicy",
+        "prices": {
+          "480P": 0.035035,
+          "720P": 0.07007,
+          "1080P": 0.14014
+        },
+        "inputCap": 15,
+        "service": "ref2v"
+      },
+      "wan-3.0-prime-spicy": {
+        "name": "Wan 3.0 Prime Spicy",
+        "prices": {
+          "480P": 0.0544544,
+          "720P": 0.112112,
+          "1080P": 0.224224
+        },
+        "inputCap": 15,
+        "service": "ref2v"
+      },
+      "wan-3.0-pro-spicy": {
+        "name": "Wan 3.0 Pro Spicy",
+        "prices": {
+          "1080P": 0.126126,
+          "2K": 0.14014,
+          "4K": 0.161161
+        },
+        "inputCap": 15,
+        "service": "ref2v"
+      },
+      "wan-3.0-prime-pro-spicy": {
+        "name": "Wan 3.0 Prime Pro Spicy",
+        "prices": {
+          "1080P": 0.208208,
+          "2K": 0.224224,
+          "4K": 0.248248
+        },
+        "inputCap": 15,
+        "service": "ref2v"
+      }
+    }
   }
 }
 // These selectors belong to the reference-video editor only.
@@ -72,7 +121,7 @@ const current=()=>({provider:providerBox.value,model:modelBox.value})
 const spec=r=>catalog[r.provider].models[r.model]
 const sameRoute=(a,b)=>a.provider===b.provider&&a.model===b.model
 const routeName=r=>catalog[r.provider].name+' · '+spec(r).name
-const billed=(seconds,r=current())=>Math.min(catalog[r.provider].adapter==='siray'?Math.ceil(seconds):Math.round(seconds),spec(r).inputCap)
+const billed=(seconds,r=current())=>r.provider==="gengen"?seconds:Math.min(catalog[r.provider].adapter==='siray'?Math.ceil(seconds):Math.round(seconds),spec(r).inputCap)
 const estimate=(i,o,q,r=current())=>(billed(i,r)+Math.round(o))*spec(r).prices[q]
 for(const [id,p] of Object.entries(catalog))if(serviceModels(p).length)providerBox.add(new Option(p.name,id))
 function loadModels(){
@@ -85,7 +134,7 @@ function loadModels(){
 function describeModel(){
  const r=current(),m=spec(r)
  modelBox.title=(m.apiModel||r.model)+(m.mode?' · mode='+m.mode:'')
- document.getElementById('pricing').textContent=Object.entries(m.prices).map(([q,v])=>q+' $'+v+'/秒').join(' · ')+(catalog[r.provider].adapter==='siray'?' · 参考最多计费 '+m.inputCap+' 秒 · 输入不足整秒按进位预估':' · 输入与输出合计计费')
+ document.getElementById('pricing').textContent=Object.entries(m.prices).map(([q,v])=>q+' $'+v+'/秒').join(' · ')+(r.provider==='gengen'?' · 按实测输入与输出总时长计费 · 素材链接 24 小时有效':catalog[r.provider].adapter==='siray'?' · 参考最多计费 '+m.inputCap+' 秒 · 输入不足整秒按进位预估':' · 输入与输出合计计费')
  window.dispatchEvent(new Event('modelchange'))
 }
 // Only explicit editor choices change the default. Legacy jobs still use routeOf().
@@ -105,6 +154,20 @@ loadModels()
 modelBox.value=preferredRoute.model
 describeModel()
 modelBox.onchange=()=>{describeModel();rememberModel()}
+
+function syncQuality(box){
+ const options=Object.keys(spec(current()).prices)
+ const previous=box.value
+ if([...box.options].map(o=>o.value).join()!==options.join()){
+  box.replaceChildren(...options.map(q=>new Option(q,q)))
+  if(options.includes(previous))box.value=previous
+ }
+}
+function validTask(id,r){
+ if(typeof id!=='string')return false
+ if(r.provider==='gengen')return /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199}$/.test(id)&&(!id.includes(':')||id.startsWith(r.model+':'))
+ return /^[a-zA-Z0-9_-]{1,150}$/.test(id)
+}
 
 const now=()=>Date.now()/1000,uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('')
 const db=await new Promise((resolve,reject)=>{
@@ -273,7 +336,57 @@ function processVideo(mode,files,len,inp){
  mediaQueue=job.catch(()=>{});return job
 }
 
+function transferMedia(url,file){
+ return new Promise((resolve,reject)=>{
+  const worker=new Worker('transfer.js?v=20261221g')
+  const timer=setTimeout(fail,180000)
+  function stop(){clearTimeout(timer);worker.terminate()}
+  function fail(){
+   stop()
+   reject(Error(file?'GENGEN 上传失败，请检查临时地址跨域权限或网络。未提交生成。':'无法直接下载，请打开云端视频或刷新链接。'))
+  }
+  worker.onerror=fail
+  worker.onmessage=({data})=>{if(data.failed)return fail();stop();resolve(data)}
+  worker.postMessage({url,file})
+ })
+}
 const adapters={
+ gengen:{
+  online:true,
+  async balance(){
+   const d=await cloud('credits/balance')
+   return {balance:d.wallets?.[0]?.availableCredits}
+  },
+  async media(file,label,j,token){
+   const ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/quicktime':'mov'}[file.type]
+   if(!ext||!file.size||file.size>(file.type.startsWith('video/')?1e8:2e7))throw Error('素材类型或大小不符合 GENGEN 要求')
+   const r=routeOf(j)
+   j.detail='申请上传 · '+label
+   const s=await cloud('uploads',{filename:'input.'+ext,contentType:file.type},token,r)
+   if(!validMedia(s.uploadUrl))throw Error('未取得安全上传地址')
+   j.detail='上传中 · '+label
+   const result=await transferMedia(s.uploadUrl,file)
+   const url=validMedia(result.url||s.url)
+   if(!url)throw Error('上传未返回有效素材链接')
+   return url
+  },
+  async submit(r,token,p){
+   const assets={referenceVideos:p.reference_video_urls}
+   if(p.reference_image_urls?.length)assets.referenceImages=p.reference_image_urls
+   const controls={resolution:p.resolution.toLowerCase(),ratio:p.ratio,duration:p.duration,generateAudio:true,promptExtend:false}
+   const d=await cloud('contents/generations/tasks',{model:r.model,mode:'reference_to_video',prompt:p.prompt,assets,controls},token,r)
+   return {taskId:d.id}
+  },
+  async query(r,token,id){
+   if(!validTask(id,r))throw Error('任务编号与模型不匹配')
+   const d=await cloud('contents/generations/tasks/'+id,null,token,r)
+   if(d.model&&d.model!==r.model)throw Error('请切换到原任务模型')
+   const state={pending:'queued',processing:'running',retrying:'running',succeeded:'completed',failed:'failed',cancelled:'failed',canceled:'failed'}[d.status]
+   if(!state)throw Error('无法识别任务状态')
+   return {state,resultUrls:d.outputs?.videos,failMsg:d.error?.message||d.error?.upstreamCode,usage:d.usage}
+  }
+ },
+
  apimodels:{
   balance:()=>cloud('balance'),
   media:upload,
@@ -338,6 +451,10 @@ async function cloud(route,body,token=key,r=current()){
  try{
   const res=await fetch(catalog[r.provider].base+route,{method:body?'POST':'GET',headers,body,signal:ac.signal,redirect:'error',credentials:'omit'})
   const json=await res.json()
+  if(r.provider==='gengen'){
+   if(!res.ok)throw Object.assign(Error(String(json.error?.message||json.message||'GENGEN 请求失败 '+res.status).replaceAll(token,'***').slice(0,180)),{rejected:res.status>=400&&res.status<500&&res.status!==408})
+   return json
+  }
   const siraySubmit=catalog[r.provider].adapter==='siray'&&route===endpoint&&body
   if(res.ok&&siraySubmit&&json.task_id)return {task_id:json.task_id}
   if(!res.ok||!json.data)throw Object.assign(Error(String(json.error?.message||json.msg||json.message||'平台请求失败 '+res.status).replaceAll(token,'***').slice(0,180)),{rejected:siraySubmit?(res.status>=400&&res.status<500&&res.status!==408)||!!json.fail_code:res.status<500})
@@ -394,7 +511,7 @@ async function enqueue(f){
  const slot=+f.get('slot'),task=f.get('task'),clip=f.get('clip'),trial=!!f.get('trial')
  const d=+f.get('seconds'),inp=+f.get('inputSeconds'),out=+f.get('outputSeconds'),quality=f.get('quality')||'480P'
  if(task){
-  if(!/^[a-zA-Z0-9_-]{1,150}$/.test(task))throw Error('编号格式错误')
+  if(!validTask(task,current()))throw Error('编号格式错误')
   const old=jobs.find(x=>x.task===task&&sameRoute(routeOf(x),current()))
   if(old){
    if(!old.end||old.state==='已完成')throw Error('任务已存在，请在进度或历史中查看。')
@@ -403,7 +520,7 @@ async function enqueue(f){
    if(clip&&!old.cached){await put('src:'+old.id,{clip});old.cached=true}
    return retryJob(old,slot,false)
   }
-  return createJob({slot,task,name:'历史任务',seconds:d,quality:'',inputSeconds:d},clip?{clip}:null)
+  return createJob({slot,task,name:'历史任务',seconds:d,quality:current().provider==='gengen'?quality:'',inputSeconds:d},clip?{clip}:null)
  }
  const files={clip,images:f.getAll('photo'),prompt:f.get('prompt'),ratio:f.get('ratio')}
  if(!clip||!files.images.length||inp<2||inp>15||inp>d+.001||out<2||inp+Math.round(out)>30.001)throw Error('请检查输入、输出时长及素材')
@@ -419,14 +536,14 @@ async function retryJob(j,slot,confirmed){
  await update(j,{state:'等待中',end:null,start:now(),error:'',uncertain:false})
  launch(j)
 }
-function sirayVideo(value){
+function validMedia(value,provider='gengen'){
  try{
   const u=new URL(value)
-  if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&adapters.siray.accepts(u.hostname))return u.href
+  if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&(provider==='gengen'||(provider==='siray'&&adapters.siray.accepts(u.hostname))))return u.href
  }catch{}
 }
 async function finishOnline(j,url){
- const cloudUrl=sirayVideo(url)
+ const cloudUrl=validMedia(url,j.provider)
  if(!cloudUrl)throw Error('云端播放地址不可用，请按原任务编号刷新')
  const done={...j,cloudUrl,state:'已完成',end:j.end||now(),error:'',detail:'',uncertain:false}
  delete done.manual
@@ -436,14 +553,14 @@ async function finishOnline(j,url){
 }
 // Upgrade only confirmed Siray outputs. Leave local files and other providers untouched.
 for(const j of jobs){
- if(j.end&&j.task&&j.manual&&adapter(routeOf(j)).online&&sirayVideo(j.manual)&&
+ if(j.end&&j.task&&j.manual&&adapter(routeOf(j)).online&&validMedia(j.manual,j.provider)&&
     ['云端已完成 · 待导入','下载失败'].includes(j.state)&&!await get('out:'+j.id))await finishOnline(j,j.manual)
 }
 async function refreshMovie(j){
  const r=routeOf(j),token=keys[r.provider]
- if(!token)throw Error('请先设置 Siray 密钥')
+ if(!token)throw Error('请先设置原供应商密钥')
  const data=await adapter(r).query(r,token,j.task)
- const url=sirayVideo(data.resultUrls?.[0])
+ const url=validMedia(data.resultUrls?.[0],r.provider)
  if(data.state!=='completed'||!url)throw Error('原任务暂无可用成片，请检查平台记录。')
  if(find(j.id)===j)await update(j,{cloudUrl:url})
  return url
@@ -521,7 +638,7 @@ async function executeJob(j){
   if(keys[r.provider]!==token)throw Error('密钥已更改，任务未提交')
   await stage(j,'提交生成')
   const result=await service.submit(r,token,payload)
-  if(typeof result.taskId!=='string'||!/^[a-zA-Z0-9_-]{1,150}$/.test(result.taskId))throw Error('未取得任务编号')
+  if(typeof result.taskId!=='string'||!validTask(result.taskId,r))throw Error('未取得任务编号')
   await update(j,{task:result.taskId,cloudStart:now(),state:'云端生成'})
  }
  if(!raw){
@@ -538,6 +655,14 @@ async function executeJob(j){
    if(data.state!=='completed'){j.detail=data.state==='queued'?'排队中':'生成中';await sleep(10000);continue}
    if(data.costTime)j.cloud=+data.costTime/1000
    const url=data.resultUrls?.[0]
+   if(r.provider==='gengen'&&data.usage){
+    const q=String(data.usage.resolution).toUpperCase(),price=spec(r).prices[q]
+    if(price){
+     j.quality=q
+     if(Number.isFinite(data.usage.billableSeconds))j.estimate=price*data.usage.billableSeconds
+     if(!j.seconds)j.seconds=+data.usage.outputDurationSeconds||0
+    }
+   }
    if(service.online)return await finishOnline(j,url)
    await stage(j,'下载成片')
    try{raw=await fetchMedia(url,service);await inspect(raw)}
@@ -650,7 +775,7 @@ displayKey(!!key)
 let rate=6.707307,balance,historyData=[],last='',syncing=false,playing=''
 const money=n=>'¥'+(n*rate).toFixed(2)
 let balanceVersion=0
-const balanceText=()=> '可用余额 $'+balance.toFixed(2)+' · '+money(balance)+' ↻'
+const balanceText=()=> current().provider==='gengen'?'优先钱包 '+balance.toFixed(2)+' 积分 ↻':'可用余额 $'+balance.toFixed(2)+' · '+money(balance)+' ↻'
 async function refreshBalance(){
  const ticket=++balanceVersion
  const target=current().provider
@@ -779,8 +904,23 @@ $('runPhotos').onclick=()=>{
  try{localStorage.setItem(galleryFlag,'1')}catch{}
  galleryHelp.close()
 }
+async function downloadGengen(j){
+ if(converting.has(j.id))return
+ converting.add(j.id)
+ try{
+  msg('正在获取 GENGEN 成片…')
+  const {blob}=await transferMedia(j.cloudUrl)
+  const file=new File([blob],'GENGEN-'+j.id+'.mp4',{type:'video/mp4'})
+  const url=URL.createObjectURL(file)
+  setTimeout(()=>URL.revokeObjectURL(url),300000)
+  $('fileInstead').href=url
+  const share=navigator.canShare?.({files:[file]})
+  guide(share?'视频已准备好，点分享后选择「存储视频」。':'视频已准备好，请存到「文件」。',share?()=>navigator.share({files:[file]}).then(()=>sheet.close()).catch(()=>{}):null)
+ }catch(e){alert(e.message)}finally{converting.delete(j.id)}
+}
 function saveCloudPhoto(j,setup=false){
- const url=sirayVideo(j.cloudUrl)
+ if(j.provider==='gengen')return downloadGengen(j)
+ const url=validMedia(j.cloudUrl,j.provider)
  if(!url)return alert('请先刷新云端链接。')
  const target='shortcuts://run-shortcut?name=Frame%20Photos&input=text&text='+encodeURIComponent(url)
  let used=false
@@ -804,6 +944,7 @@ function cloudActions(card,j,v){
  const refresh=node(tools,'button','刷新链接')
  const info=node(c,'small','云端链接可能过期，请及时保存。')
  const setup=node(c,'button','快捷指令设置')
+ if(j.provider==='gengen')setup.remove()
  setup.className='flat'
  setup.onclick=()=>saveCloudPhoto(j,true)
  if(!j.localCopy){
@@ -851,7 +992,7 @@ async function play(j){
  else $('save').download='人物替换.mp4'
  $('save').hidden=ios&&!online
  $('share').hidden=!online&&!ios&&!navigator.canShare
- $('share').textContent=online?'保存到照片':ios?'保存到照片':'分享 / 存储视频'
+ $('share').textContent=online?(j.provider==='gengen'?'下载 / 分享':'保存到照片'):ios?'保存到照片':'分享 / 存储视频'
  $('share').onclick=()=>online?saveCloudPhoto(j):photos(j,$('share'))
  $('result').src=videoSource(j)
  $('done').showModal()
@@ -904,7 +1045,7 @@ for(let n=2;n<=28;n++)$('moreTime').add(new Option(n+' 秒',String(n)))
 function showContinue(j){
  $('joinHint').textContent=adapter(routeOf(j)).online?'云端先播放新增片段，下载后选择「导入并拼接续拍」。':'只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。'
  const box=$('continueDlg'),duration=$('moreTime'),words=$('moreWords'),submit=$('moreSubmit')
- const q=j.quality||'480P',seconds=j.totalSeconds||j.seconds
+ const q=j.quality||Object.keys(spec(routeOf(j)).prices)[0],seconds=j.totalSeconds||j.seconds
  $('moreName').textContent=j.name+' · '+q+' · '+seconds+' 秒'
  $('moreReset').onclick=()=>{words.value=words.defaultValue}
  $('cancelMore').onclick=()=>box.close()
@@ -951,7 +1092,7 @@ function cards(list,shown){
  if(remoteOnly(j)){
   const gallery=document.createElement('button')
   gallery.className='gallery'
-  gallery.textContent='存到照片'
+  gallery.textContent=j.provider==='gengen'?'下载 / 分享':'存到照片'
   gallery.onclick=()=>saveCloudPhoto(j)
   save.replaceWith(gallery)
  }else{
@@ -1069,11 +1210,12 @@ $('ins').onchange=()=>{
 }
 $('outs').onchange=update
 function update(){
+ if(slot===selected)syncQuality($('quality'))
  const i=+$('ins').value,o=+$('outs').value,bad=!d||invalidTime()
  $('time').textContent=d?'原片 '+Number(d.toFixed(3))+' 秒':'跟随原片'
  $('price').textContent=bad?'预计 ¥ —':'正式预计 '+money(estimate(i,o,$('quality').value))
  $('tip').style.color=d&&bad?'#ffa58e':''
- $('tip').textContent=!d?'选择原片后可调整时长。':bad?'请检查时长，输入与输出按整秒计费，合计最多 30 秒。':(i<d-.0005?'本机仅将前 '+i+' 秒上传云端。':'上传完整原片。')+'输出最长 '+(30-Math.ceil(i))+' 秒。测试固定取前 2 秒，转正式时沿用上方设置。'
+ $('tip').textContent=!d?'选择原片后可调整时长。':bad?'请检查时长，输入与整秒输出合计最多 30 秒。':(i<d-.0005?'本机仅将前 '+i+' 秒上传云端。':'上传完整原片。')+'输出最长 '+(30-Math.ceil(i))+' 秒。测试固定取前 2 秒，转正式时沿用上方设置。'
  const prediction=bad?null:forecast(o,$('quality').value)
  $('note').textContent=bad?'选择原片并设置有效时长后显示费用。':(prediction?'预计云端耗时 '+fmt(prediction.time)+' · ':'')+'计费约 '+billed(i)+' 秒输入 + '+Math.round(o)+' 秒输出。'+(adapter(current()).online?'完成后直接播放云端音轨，可下载后在本机合成原声。':o>i?'智能延续原声 · 前 '+i+' 秒保留原声，后 '+ +(o-i).toFixed(3)+' 秒使用 AI 音轨。':'保留原声 · 按输出时长截取。')
 }

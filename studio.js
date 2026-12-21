@@ -350,6 +350,34 @@ function transferMedia(url,file){
   worker.postMessage({url,file})
  })
 }
+// A storage PUT can succeed even when CORS hides its response. Check the
+// unique session link against the local file before admitting a paid task.
+async function confirmMaterial(url,file){
+ const video=file.type.startsWith('video/')
+ const read=src=>new Promise((resolve,reject)=>{
+  const el=document.createElement(video?'video':'img')
+  const timer=setTimeout(()=>finish(),20000)
+  function finish(value){
+   clearTimeout(timer)
+   el.onerror=el.onload=el.onloadedmetadata=null
+   el.removeAttribute('src')
+   if(video)el.load()
+   if(value?.w&&value.h&&Number.isFinite(value.d))resolve(value)
+   else reject(Error('无法确认 GENGEN 素材是否已上传，未提交生成。'))
+  }
+  el.onerror=()=>finish()
+  if(video){
+   el.preload='metadata';el.muted=true;el.playsInline=true
+   el.onloadedmetadata=()=>finish({w:el.videoWidth,h:el.videoHeight,d:el.duration})
+  }else el.onload=()=>finish({w:el.naturalWidth,h:el.naturalHeight,d:0})
+  el.src=src
+ })
+ const local=URL.createObjectURL(file)
+ try{
+  const [a,b]=await Promise.all([read(local),read(url)])
+  if(a.w!==b.w||a.h!==b.h||Math.abs(a.d-b.d)>.05||video&&!b.d)throw Error('云端素材尺寸或时长不符，未提交生成。')
+ }finally{URL.revokeObjectURL(local)}
+}
 const adapters={
  gengen:{
   online:true,
@@ -365,7 +393,15 @@ const adapters={
    const s=await cloud('uploads',{filename:'input.'+ext,contentType:file.type},token,r)
    if(!validMedia(s.uploadUrl))throw Error('未取得安全上传地址')
    j.detail='上传中 · '+label
-   const result=await transferMedia(s.uploadUrl,file)
+   let result
+   try{result=await transferMedia(s.uploadUrl,file)}
+   catch(e){
+    const link=validMedia(s.url)
+    if(!link||new URL(link).hostname!=='gengen.farm')throw e
+    j.detail='核对云端素材 · '+label
+    await confirmMaterial(link,file)
+    return link
+   }
    const url=validMedia(result.url||s.url)
    if(!url)throw Error('上传未返回有效素材链接')
    return url

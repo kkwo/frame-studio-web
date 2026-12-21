@@ -809,7 +809,7 @@ $('ok').onclick=()=>changeKey(false)
 $('remove').onclick=()=>changeKey(true)
 displayKey(!!key)
 let rate=6.707307,balance,historyData=[],last='',syncing=false,playing=''
-const money=n=>'¥'+(n*rate).toFixed(2)
+const money=n=>'¥'+(Math.round(Number((n*rate*100).toFixed(8)))/100).toFixed(2)
 let balanceVersion=0
 const balanceText=()=> current().provider==='gengen'?'优先钱包 '+balance.toFixed(2)+' 积分 ↻':'可用余额 $'+balance.toFixed(2)+' · '+money(balance)+' ↻'
 async function refreshBalance(){
@@ -1057,8 +1057,7 @@ function render(x){
  $('pendingBox').dataset.imports=imports
  $('pendingBox').hidden=!pending.length
  $('pendingTitle').textContent='待处理 '+pending.length+' 条 · 可直接恢复或重试 '+pending.filter(j=>j.state!=='审核拒绝'&&(j.cached||j.task&&j.state!=='生成失败')).length+' 条'
- let paid=done.filter(j=>j.cost!=null)
- $('sum').textContent=done.length+' 条 · '+(paid.length?'已结算 '+money(paid.reduce((a,j)=>a+j.cost,0)):'暂无实扣数据')+(done.length>paid.length?' · 待核账 '+(done.length-paid.length)+' 条':'')
+ $('sum').textContent=feeSummary(done)
  $('fx').textContent=x.date+' · 1 美元 ≈ '+rate.toFixed(4)+' 元 · 平台按美元结算'
  $('basis').textContent='云端耗时优先参考同分辨率、同秒数的成功记录，没有同秒数记录时参考相邻时长。上传、下载和原声处理另计。'
  
@@ -1102,6 +1101,35 @@ function showContinue(j){
  }
  box.showModal()
 }
+
+// Keep the original quote separate from a provider-confirmed debit.
+function feeInfo(j){
+ if(Number.isFinite(j.cost))return ['实扣',j.cost]
+ if(j.uncertain)return ['待核对','未知']
+ if(j.state==='上传失败')return ['费用','未提交']
+ if(routeOf(j).provider==='apimodels')return ['费用',j.task?'待核账':'—']
+ if(j.state!=='已完成'&&!j.raw)return ['费用','—']
+ if(Number.isFinite(j.estimate)&&j.estimate>0)return ['预估费用',j.estimate]
+ const r=routeOf(j)
+ if(j.inputSeconds>0&&j.seconds>0&&spec(r)?.prices?.[j.quality]){
+  const value=estimate(j.inputSeconds,j.seconds,j.quality,r)
+  if(Number.isFinite(value)&&value>0)return ['预估费用',value]
+ }
+ return ['费用','暂无数据']
+}
+function feeSummary(done){
+ const parts=[done.length+' 条']
+ const fees=done.map(feeInfo)
+ for(const [kind,title] of [['实扣','已结算'],['预估费用','预估']]){
+  const group=fees.filter(([label])=>label===kind)
+  if(group.length)parts.push(title+' '+money(group.reduce((sum,[,value])=>sum+value,0)))
+ }
+ const waiting=fees.filter(([,value])=>value==='待核账').length
+ const missing=fees.filter(([,value])=>typeof value!=='number').length-waiting
+ if(waiting)parts.push('待核账 '+waiting+' 条')
+ if(missing)parts.push('暂无费用 '+missing+' 条')
+ return parts.join(' · ')
+}
 function cards(list,shown){
  for(let j of shown){
  let c=node(list,'article',''),ok=j.state==='已完成'||j.raw
@@ -1113,11 +1141,12 @@ function cards(list,shown){
  if(j.audioNote)node(c,'small',j.audioNote)
  if(j.continuedFrom)node(c,'small','末 2 秒参考 · 新增 '+j.seconds+' 秒')
  else if(j.inputSeconds)node(c,'small','上传 '+j.inputSeconds+' 秒 → 输出 '+j.seconds+' 秒')
- let title=node(c,'strong',j.name);title.title=j.name;node(c,'small',routeName(routeOf(j))+(j.cost==null&&j.estimate!=null?' · 预估 '+money(j.estimate):''))
+ const [feeLabel,feeValue]=feeInfo(j)
+ let title=node(c,'strong',j.name);title.title=j.name;node(c,'small',routeName(routeOf(j))+(feeLabel!=='预估费用'&&j.cost==null&&j.estimate!=null?' · 预估 '+money(j.estimate):''))
  node(c,'small',new Date(j.created*1000).toLocaleString()+' · '+j.state)
  if(ok&&j.estimate&&j.end>j.start&&j.cloud&&j.end-j.start>=j.cloud)node(c,'small','总耗时 '+fmt(Math.round(j.end-j.start))+' · 其中云端 '+fmt(Math.round(j.cloud)))
  let m=node(c,'div','');m.className='metrics'
- for(let [name,value] of [['时长',j.seconds?+(j.raw||remoteOnly(j)?j.seconds:(j.totalSeconds||j.seconds)).toFixed(3)+' 秒':'—'],[j.cloud?'生成耗时':'处理耗时',j.cloud?fmt(Math.round(j.cloud)):j.start?fmt(j.end-j.start):'—'],[j.cost!=null?'实扣':j.uncertain?'待核对':'费用',j.cost!=null?money(j.cost):j.uncertain?'未知':j.state==='上传失败'?'未提交':j.task?'待核账':'—']]){
+ for(let [name,value] of [['时长',j.seconds?+(j.raw||remoteOnly(j)?j.seconds:(j.totalSeconds||j.seconds)).toFixed(3)+' 秒':'—'],[j.cloud?'生成耗时':'处理耗时',j.cloud?fmt(Math.round(j.cloud)):j.start?fmt(j.end-j.start):'—'],[feeLabel,typeof feeValue==='number'?money(feeValue):feeValue]]){
  let cell=node(m,'div','');node(cell,'small',name);node(cell,'div',value)
  }
  let r=node(c,'div','');r.className='actions'
@@ -1185,6 +1214,7 @@ function cards(list,shown){
   if(j.cached)node(c,'small','本机已保留原始素材和参数。');else if(!j.task)node(c,'small','无素材缓存，需重新选择文件。')
  }
  if(j.task){let details=node(c,'details','');node(details,'summary',(j.quality||'视频')+' · 任务编号');node(details,'small',j.task)
+ if(feeLabel==='预估费用')node(details,'small','预估 $'+Number(feeValue.toFixed(6))+' · 平台未返回单笔实扣，以供应商账单为准。')
  if(j.state!=='已完成'&&!j.trial&&!j.continuedFrom)node(details,'button','恢复到当前页签').onclick=()=>{activateProvider(routeOf(j));panels[selected].recover(j.task)}}
  }
 }

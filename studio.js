@@ -2298,7 +2298,7 @@ let videoPage=location.hash==='#assets'
 const presetKind=location.hash==='#presets-edit'?'edit':'person'
 function navigation(){
  const separate=presetPage||videoPage
- document.title=(presetPage?'提示词预设 · ':videoPage?'我的素材 · ':'')+'Frame Studio'
+ document.title=(presetPage?'提示词预设 · ':videoPage?'我的素材 · ':'')+'GXN Studio'
  document.body.classList.toggle('videoPage',videoPage)
  $('assetHead').hidden=!videoPage
  $('videos').querySelector('h1').textContent=videoPage?'生成视频':'我的素材'

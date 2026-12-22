@@ -547,7 +547,7 @@ async function enqueue(f,r){
   const old=jobs.find(x=>x.task===task&&sameRoute(routeOf(x),r))
   if(old){
    if(!old.end||old.state==='已完成')throw Error('任务已存在，请在进度或历史中查看。')
-   if(old.state==='生成失败')throw Error('请从待处理列表确认是否重新付费。')
+   if(old.state==='生成失败')throw Error('请从视频列表确认是否重新付费。')
    if(clip&&!old.cached){await put('src:'+old.id,{clip});old.cached=true}
    return retryJob(old,slot,false)
   }
@@ -572,10 +572,14 @@ async function retryJob(j,slot,confirmed){
  await atomic((w,rows,s)=>{
   const stored=rows.find(x=>x.id===j.id)
   if(!stored||stored.end!==j.end||stored.state!==j.state)throw Error('任务状态已变化，请刷新。')
-  reserveCard(w,rows,next,null)
+  if(!next.task){
+   next.created=now()
+   for(const k of ['cloudStart','cloud','sent','total','billable','cost'])next[k]=null
+  }
+  next.detail=''
   s.put(next,'job:'+j.id)
  })
- Object.assign(j,next);drain()
+ Object.assign(j,next);drain();return j
 }
 function validMedia(value,provider='gengen'){
  try{
@@ -761,7 +765,7 @@ async function executeJob(j){
  await transaction(s=>{s.put(bytes,'out:'+j.id);s.delete('raw:'+j.id);s.put(done,'job:'+j.id)},true)
  Object.assign(j,done)
 }
-// Claim one queue position atomically. A task lock prevents a second tab from
+// A task lock prevents a second tab from
 // resuming an active upload. Only a platform ID can resume a submitted job.
 const live=new Set(),checking=new Set()
 async function claim(id,recover){
@@ -769,8 +773,6 @@ async function claim(id,recover){
   const row=rows.find(x=>x.id===id)
   if(!row||row.end||!keys[routeOf(row).provider])return
   if(row.waiting){
-   const first=rows.filter(x=>!x.end&&x.waiting&&keys[routeOf(x).provider]).sort((a,b)=>a.created-b.created)[0]
-   if(first?.id!==id||rows.filter(x=>!x.end&&!x.waiting).length>=w.limit)return
    row.waiting=false;row.start=now()
   }else{
    if(!recover)return
@@ -795,7 +797,7 @@ function drain(recover=false){
   checking.add(j.id)
   const work=navigator.locks?navigator.locks.request('frame-job-'+j.id,{ifAvailable:true},lock=>lock&&claim(j.id,recover)):
    claim(j.id,false)
-  work.catch(e=>msg('任务队列异常 · '+e.message)).finally(()=>checking.delete(j.id))
+  work.catch(e=>msg('启动任务失败 · '+e.message)).finally(()=>checking.delete(j.id))
  }
 }
 async function readJobs(){
@@ -807,14 +809,6 @@ async function readJobs(){
   return old
  })
  jobs.splice(0,jobs.length,...list)
-}
-async function cancelQueued(id){
- await atomic((w,rows,s)=>{
-  const j=rows.find(x=>x.id===id)
-  if(!j?.waiting||j.end)throw Error('任务已开始，无法取消排队')
-  Object.assign(j,{end:now(),state:'已取消',waiting:false,error:'已取消排队，未提交。'})
-  s.put(j,'job:'+id)
- })
 }
 async function launch(j){
  if(live.has(j.id))return
@@ -836,16 +830,15 @@ async function resume(){
 async function api(route,body,r=current()){
  if(route==='workspace')return editWorkspace(body&&JSON.parse(body))
  if(route==='ready')return {ready:!!keys[r.provider]}
- if(route==='unqueue')return cancelQueued(body)
  if(route==='balance'){if(!key)throw Error('请设置密钥');return adapter(current()).balance()}
  if(route==='history'){
   await readJobs()
-  const done=jobs.filter(j=>j.state==='已完成'&&matches(j)).sort((a,b)=>b.end-a.end)
+  const done=visibleJobs(jobs)
   if(!videoPage&&firstId&&done[0]?.id!==firstId&&done.some(j=>j.id===firstId))page=1
-  const n=Math.min(page,Math.ceil(done.length/10)||1)
-  const visible=done.slice((n-1)*10,n*10)
+  const n=Math.min(page,Math.ceil(done.length/pageSize)||1)
+  const visible=done.slice((n-1)*pageSize,n*pageSize)
   for(const [id,url] of urls)if(id!==playing&&!visible.some(j=>j.id===id)){URL.revokeObjectURL(url);urls.delete(id)}
-  for(const j of visible)if((!j.cloudUrl||j.localCopy)&&!urls.has(j.id)){const f=await get('out:'+j.id);if(f)urls.set(j.id,URL.createObjectURL(f))}
+  for(const j of visible)if((j.state==='已完成'||j.raw)&&(!j.cloudUrl||j.localCopy)&&!urls.has(j.id)){const f=await get('out:'+j.id);if(f)urls.set(j.id,URL.createObjectURL(f))}
   return {jobs,now:now(),...fx}
  }
  if(route==='file')return get('out:'+body)
@@ -1017,14 +1010,9 @@ async function editWorkspace(op){
   if(!op)return w
   if(w.revision!==op.revision)throw Error('其他页面已修改场景，请刷新后操作。')
   const action=op.action,s=w.scenes.find(x=>x.id===op.id)
-  const active=id=>rows.some(j=>!j.end&&(id==null||j.slot===id))
   const fresh=()=>[w.nextSlot++,w.nextSlot++,w.nextSlot++]
   const name=op.name?.trim()||''
-  if(action==='limit'){
-   if(active())throw Error('请等待任务完成后调整并发数。')
-   if(!Number.isInteger(op.limit)||op.limit<1||op.limit>6)throw Error('请选择 1–6')
-   w.limit=op.limit
-  }else if(action==='scene')w.scenes.push({id:++w.serial,name:'',kind:'person',person:fresh(),edit:[]})
+  if(action==='scene')w.scenes.push({id:++w.serial,name:'',kind:'person',person:fresh(),edit:[]})
   else if(action==='preset'){
    if(!name||!op.text.trim()||op.text.length>8000)throw Error('请输入名称和 8000 字以内的提示词。')
    const item=w.presets.find(p=>p.uid===op.uid)
@@ -1041,13 +1029,15 @@ async function editWorkspace(op){
    if(!s[s.kind].length)s[s.kind]=fresh()
   }else if(action==='add'){
    s[s.kind].push(w.nextSlot++)
-   const tail=new Set((op.empty||[]).filter(id=>!active(id)))
+   const tail=new Set((op.empty||[]))
    s[s.kind].sort((a,b)=>Number(tail.has(a))-Number(tail.has(b)))
   }else if(action==='remove'){
-   if(active(op.slot))throw Error('请先结束任务或取消排队')
    s[s.kind]=s[s.kind].filter(id=>id!==op.slot)
+  }else if(action==='compact'){
+   const ids=new Set(op.submitted)
+   for(const k of ['person','edit'])s[k]=s[k].filter((id,i)=>i<3||!ids.has(id))
   }else if(action==='reset'){
-   if(op.kind!==s.kind||slotsOf(s).some(active))throw Error('场景已变化或仍有执行中的任务。')
+   if(op.kind!==s.kind)throw Error('场景已变化或仍有执行中的任务。')
    s[s.kind]=fresh()
    if(op.clearOther)s[s.kind==='person'?'edit':'person']=[]
   }else throw Error('无效的操作')
@@ -1058,8 +1048,7 @@ async function editWorkspace(op){
 function reserveCard(w,rows,j,batch){
  const scene=w.scenes.find(s=>slotsOf(s).includes(j.slot))
  if(!scene)throw Error('该任务卡已更改，请刷新。')
- if(rows.some(x=>!x.end&&x.slot===j.slot))throw Error('任务已在执行或排队。')
- if(batch!==null&&(Number(batch)!==w.revision||priorReason(rows,j.slot)))throw Error('任务或场景已变化，请重新核对。')
+ if(batch!==null&&(Number(batch)!==w.revision))throw Error('任务或场景已变化，请重新核对。')
  if(j.parent&&rows.some(x=>x.parent===j.parent))throw Error('已提交正式版')
  if(j.continuedFrom&&rows.some(x=>!x.end&&x.continuedFrom===j.continuedFrom))throw Error('正在续拍')
  j.sceneId=scene.id;j.sceneKind=scene.edit.includes(j.slot)?'edit':'person'
@@ -1331,21 +1320,56 @@ async function play(j){
  $('result').play().catch(()=>{})
  if(!online&&ios&&navigator.canShare)prepare(j)
 }
-let page=1,stamp='',latest,firstId='',panels=new Map()
+let page=1,latest,firstId='',panels=new Map()
 
+let pageSize=Number(localStorage.getItem('studio:pageSize'))
+if(![10,20,50].includes(pageSize))pageSize=10
+$('pageSize').value=String(pageSize)
+$('pageSize').onchange=e=>{
+ pageSize=Number(e.target.value);page=1
+ try{localStorage.setItem('studio:pageSize',pageSize)}catch{}
+ sync()
+}
+function visibleJobs(rows){
+ return rows.filter(matches).sort((a,b)=>b.created-a.created)
+}
+// Load source blobs only near the viewport, including on 50-item pages.
+const referenceObserver=new IntersectionObserver(entries=>{
+ for(const {target:v,isIntersecting} of entries){
+  if(!isIntersecting||!v.isConnected)continue
+  referenceObserver.unobserve(v)
+  get('src:'+v.dataset.job).then(source=>{
+   if(!v.isConnected)return
+   const file=source?.clip||source?.extra?.[0]
+   if(file)v.src=URL.createObjectURL(file)+'#t=0.01'
+   else v.replaceWith('暂无参考视频')
+  }).catch(()=>{v.replaceWith('参考视频读取失败')})
+ }
+},{rootMargin:'350px'})
+function removeResult(c){
+ if(!c)return
+ const v=c.querySelector('video[data-job]')
+ if(v){
+  referenceObserver.unobserve(v)
+  if(v.src)URL.revokeObjectURL(v.src.split('#')[0])
+ }
+ c.remove()
+}
+function progressInfo(c,j,time){
+ if(j.end)return
+ const upload=j.state==='上传素材'&&j.total
+ const bar=c.querySelector('.jobMeter')
+ if(upload)bar.value=Math.min(100,Math.floor(100*j.sent/j.total))
+ else bar.removeAttribute('value')
+ const timing=j.state==='云端生成'?cloudEta(j,time):'已用 '+fmt(Math.max(0,time-(j.start||j.created)))
+ c.querySelector('.jobStatus').textContent=[j.state,upload?bar.value+'%':'',j.detail,timing].filter(Boolean).join(' · ')
+}
 function render(x){
  latest=x;rate=x.rate
  if(balance!=null)$('bal').textContent=balanceText()
  refreshTasks(x)
- let done=x.jobs.filter(j=>j.end).sort((a,b)=>b.end-a.end)
- let pending=done.filter(j=>j.state!=='已完成')
- done=done.filter(j=>j.state==='已完成'&&matches(j))
- const imports=pending.filter(j=>j.manual).map(j=>j.id).join(',')
- if(imports&&$('pendingBox').dataset.imports!==imports)$('pendingBox').open=true
- $('pendingBox').dataset.imports=imports
- $('pendingBox').hidden=!pending.length
- $('pendingTitle').textContent='待处理 '+pending.length+' 条 · 可直接恢复或重试 '+pending.filter(j=>!['审核拒绝','已取消'].includes(j.state)&&(j.cached||j.task&&j.state!=='生成失败')).length+' 条'
- $('sum').textContent=feeSummary(done)
+ const done=visibleJobs(x.jobs)
+ $('sum').textContent='共 '+done.length+' 条 · 已完成 '+feeSummary(done.filter(j=>j.state==='已完成'))
  $('fx').textContent=x.date+' · 1 美元 ≈ '+rate.toFixed(4)+' 元 · 平台按美元结算'
  $('basis').textContent='云端耗时优先参考同分辨率、同秒数的成功记录，没有同秒数记录时参考相邻时长。上传、下载和原声处理另计。'
  if(firstId&&done[0]?.id!==firstId&&done.some(j=>j.id===firstId)){
@@ -1353,19 +1377,24 @@ function render(x){
   else page=1
  }
  firstId=done[0]?.id
- let max=Math.max(1,Math.ceil(done.length/10));page=Math.min(max,Math.max(1,page))
+ let max=Math.max(1,Math.ceil(done.length/pageSize));page=Math.min(max,Math.max(1,page))
  if(page===1)$('newResults').hidden=true; $('prev').disabled=page===1;$('next').disabled=page===max;$('num').textContent=page+' / '+max
- let shown=done.slice((page-1)*10,page*10),sig=JSON.stringify([workspace.scenes.map(s=>s.name),page,shown,rate,x.jobs.filter(v=>v.parent).map(v=>[v.parent,v.state])])
- let ps=JSON.stringify([workspace.scenes.map(s=>s.name),pending,rate])
- if($('pendingList').dataset.key!==ps){
- $('pendingList').dataset.key=ps
- $('pendingList').replaceChildren()
- cards($('pendingList'),pending)
- }
- if(stamp===sig)return;stamp=sig
- let list=$('list');list.replaceChildren()
- if(!done.length)node(list,'p','任务结束后会自动出现在这里。')
- cards(list,shown)
+ const shown=done.slice((page-1)*pageSize,page*pageSize)
+ const list=$('list'),old=new Map([...list.children].map(c=>[c.dataset.id,c]))
+ const ids=new Set(shown.map(j=>j.id))
+ for(const [id,c] of old)if(!ids.has(id))removeResult(c)
+ if(!shown.length)node(list,'p','提交后可在这里查看生成进度和成片。')
+ shown.forEach((j,i)=>{
+  const key=JSON.stringify([sceneTag(j),rate,j.end&&videoSource(j),j.end?j:[j.created,j.name,j.task,j.state],j.trial&&x.jobs.find(v=>v.parent===j.id)?.state])
+  let c=old.get(j.id)
+  if(c?.dataset.key!==key){
+   removeResult(c)
+   cards(list,[j]);c=list.lastElementChild
+   c.dataset.id=j.id;c.dataset.key=key
+  }
+  if(list.children[i]!==c)list.insertBefore(c,list.children[i])
+  progressInfo(c,j,x.now)
+ })
 }
 for(let n=2;n<=28;n++)$('moreTime').add(new Option(n+' 秒',String(n)))
 function showContinue(j){
@@ -1394,7 +1423,7 @@ function showContinue(j){
   try{
    if(!words.value.trim())throw Error('请选择预设或填写续拍提示词')
    await api('continue',JSON.stringify({id:j.id,slot:destination(j),duration:+duration.value,prompt:words.value}),routeOf(j))
-   box.close();await sync();focusJob(j)
+   box.close();await sync()
   }catch(e){alert(e.message)}finally{submit.disabled=false}
  }
  box.showModal()
@@ -1431,6 +1460,16 @@ function feeSummary(done){
 function cards(list,shown){
  for(let j of shown){
  let c=node(list,'article',''),ok=j.state==='已完成'||j.raw
+ c.dataset.state=!j.end?'active':j.state==='已完成'?'done':j.state==='已取消'?'cancel':'error'
+ if(!ok){
+  const src=j.cached
+  if(src){
+   const ref=node(c,'video','');ref.controls=true;ref.playsInline=true;ref.preload='metadata';ref.dataset.job=j.id;referenceObserver.observe(ref)
+   node(c,'small','参考视频')
+  }else node(c,'div','暂无参考视频').className='placeholder'
+ }
+ node(c,'small',j.state).className='jobStatus'
+ if(!j.end){const bar=node(c,'progress','');bar.className='jobMeter';bar.max=100}
  if(ok){
  let v=node(c,'video','');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=videoSource(j)+'#t=0.01'
  }
@@ -1442,15 +1481,15 @@ function cards(list,shown){
  else if(j.inputSeconds)node(c,'small','输入 '+ +j.inputSeconds.toFixed(3)+' 秒 → '+(editing(routeOf(j))&&!j.actualOutput?'自动适配':'输出 '+ +(j.actualOutput||j.seconds).toFixed(3)+' 秒'))
  const [feeLabel,feeValue]=feeInfo(j)
  let title=node(c,'strong',j.name);title.title=j.name;node(c,'small',routeName(routeOf(j))+(feeLabel!=='预估费用'&&j.cost==null&&j.estimate!=null?' · 预估 '+money(j.estimate):''))
- node(c,'small',new Date(j.created*1000).toLocaleString()+' · '+j.state)
+ node(c,'small','提交于 '+new Date(j.created*1000).toLocaleString())
  if(ok&&j.estimate&&j.end>j.start&&j.cloud&&j.end-j.start>=j.cloud)node(c,'small','总耗时 '+fmt(Math.round(j.end-j.start))+' · 其中云端 '+fmt(Math.round(j.cloud)))
  let m=node(c,'div','');m.className='metrics'
- for(let [name,value] of [['时长',j.seconds?+(j.raw||remoteOnly(j)?j.seconds:(j.totalSeconds||j.seconds)).toFixed(3)+' 秒':'—'],[j.cloud?'生成耗时':'处理耗时',j.cloud?fmt(Math.round(j.cloud)):j.start?fmt(j.end-j.start):'—'],[feeLabel,typeof feeValue==='number'?money(feeValue):feeValue]]){
+ for(let [name,value] of [['时长',j.seconds?+(j.raw||remoteOnly(j)?j.seconds:(j.totalSeconds||j.seconds)).toFixed(3)+' 秒':'—'],[j.cloud?'生成耗时':'处理耗时',j.cloud?fmt(Math.round(j.cloud)):j.start&&j.end?fmt(j.end-j.start):'—'],[feeLabel,typeof feeValue==='number'?money(feeValue):feeValue]]){
  let cell=node(m,'div','');node(cell,'small',name);node(cell,'div',value)
  }
  let r=node(c,'div','');r.className='actions'
  let view=node(r,'button','预览'),save=node(r,'a','下载'),del=node(r,'button','删除')
- view.disabled=!ok;del.className='danger'
+ del.hidden=!j.end;view.disabled=!ok;del.className='danger'
  if(ok){
  view.onclick=()=>{c.querySelector('video').pause();play(j)}
  if(remoteOnly(j)){
@@ -1489,7 +1528,7 @@ function cards(list,shown){
     btn.disabled=true
     try{
      let res=await api('promote',JSON.stringify({id:j.id,slot:destination(j)}))
-     btn.textContent='正式版已提交';await sync();focusJob(j)
+     btn.textContent='正式版已提交';await sync()
     }catch(e){btn.disabled=false;alert(e.message)}
   }
  }
@@ -1499,16 +1538,16 @@ function cards(list,shown){
  attach.onclick=()=>pick.click();pick.onchange=async()=>{try{if(pick.files[0])await manualFile(j.id,pick.files[0])}catch(e){alert(e.message)}}
  }
  if(j.error)node(c,'small',j.error)
- if(!ok||j.raw){
+ if(j.end&&(!ok||j.raw)){
   const reissue=j.state==='生成失败',known=j.task&&!reissue
   if(j.state!=='已取消'&&j.state!=='审核拒绝'&&(known||j.cached)){
-   let retry=node(c,'button',known?(j.manual?'重新获取下载链接':'恢复原任务'):j.uncertain?'核对后重试':reissue?'重新生成':'重试上传')
+   let retry=node(c,'button',known?(j.manual?'重新获取下载链接':'恢复原任务'):j.uncertain?'核对后重试':'重新提交')
    retry.className='retry'
    retry.onclick=async()=>{
     const confirmed=!!(reissue||j.uncertain)
     if(confirmed&&!confirm('请确认平台没有仍在执行或已成功的任务。继续会重新提交付费生成，可能重复扣费。'))return
     retry.disabled=true
-    try{await api('retry',JSON.stringify({id:j.id,slot:destination(j),confirmed}));await sync();focusJob(j)}
+    try{await api('retry',JSON.stringify({id:j.id,slot:destination(j),confirmed}));await sync()}
     catch(e){alert(e.message);retry.disabled=false}
    }
   }
@@ -1516,7 +1555,7 @@ function cards(list,shown){
  }
  if(j.task){let details=node(c,'details','');node(details,'summary',(j.quality||'视频')+' · 任务编号');node(details,'small',j.task)
  if(feeLabel==='预估费用')node(details,'small','预估 $'+Number(feeValue.toFixed(6))+' · 平台未返回单笔实扣，以供应商账单为准。')
- if(j.state!=='已完成'&&!j.trial&&!j.continuedFrom)node(details,'button','查看任务卡片').onclick=()=>{focusJob(j,true)}}
+ }
  }
 }
 $('prev').onclick=()=>{page--;sync()}
@@ -1541,7 +1580,7 @@ function setup(slot,scene,category,ordinal){
  const label=node(head,'b','空闲'),duplicate=node(head,'button','复制任务'),remove=node(head,'button','×')
  duplicate.className='right duplicate';duplicate.title='复制设置和参考图，原视频留空';remove.title='删除任务卡片';remove.className='closeCard';remove.setAttribute('aria-label','删除任务卡片')
  const meter=node(root,'div','');meter.className='inlineProgress'
- const bar=node(meter,'progress',''),fileName=node(meter,'small',''),eta=node(meter,'small',''),cancel=node(meter,'button','取消排队')
+ const bar=node(meter,'progress',''),fileName=node(meter,'small',''),eta=node(meter,'small','')
  bar.max=100;meter.hidden=true
  root.append(document.getElementById('editor').content.cloneNode(true))
  const fields=Object.fromEntries([...root.querySelectorAll('[id]')].map(el=>[el.id,el]))
@@ -1733,6 +1772,20 @@ function prepareClip(file){
   v.src=url
  })
 }
+const emptyVideo=$('vbox').cloneNode(true),emptyMeta=$('meta').textContent
+async function clearVideo(){
+ const old=$('vbox').querySelector('video')
+ if(old)URL.revokeObjectURL(old.src)
+ reviveTime=snapshot()
+ if(+reviveTime.ins===Math.min(15,+d.toFixed(3)))reviveTime.ins=''
+ if(+reviveTime.outs===Math.min(15,+d.toFixed(3)))reviveTime.outs=''
+ seq++;revision++;video=null;d=0;extras=[]
+ $('clip').value=$('sourceLink').value=$('extra').value=''
+ $('vbox').replaceChildren(...emptyVideo.cloneNode(true).childNodes)
+ $('info').textContent='点击添加或拖入素材';$('info').title='';$('meta').textContent=emptyMeta
+ $('ins').replaceChildren();$('outs').replaceChildren()
+ update();remember();cacheMedia();await mediaWrite
+}
 function installClip({file,v}){
  const box=$('vbox'),old=box.querySelector('video')
  if(old)URL.revokeObjectURL(old.src)
@@ -1785,7 +1838,7 @@ async function importClips(files){
     }else{
      const currentScene=sceneBy(scene.id)
      if(currentScene?.kind!==category||!currentScene[category].includes(slot))throw Error('场景已变化，请刷新后重试')
-     const empty=currentScene[category].filter(id=>panels.get(id)?.blankSlot()&&!historyData.some(j=>j.slot===id&&j.state!=='已取消'))
+     const empty=currentScene[category].filter(id=>panels.get(id)?.blankSlot())
      if(!await modify('add',{id:scene.id,empty}))throw Error('未能新建任务')
      const id=workspace.nextSlot-1
      copies.set(id,structuredClone(template))
@@ -1840,16 +1893,20 @@ function buildForm(create,lookup,trial,batch=false){
  return f
 }
 async function submitForm(f,routing,batch){
- sending=true;meter.hidden=false;cancel.hidden=true;$('trial').disabled=$('go').disabled=true;label.textContent='正在提交';eta.textContent='正在传输素材'
+ sending=true;meter.hidden=false;root.inert=true;$('trial').disabled=$('go').disabled=true;label.textContent='正在提交';eta.textContent='正在传输素材'
  try{
   if(!(await api('ready',null,routing)).ready){
    if(batch)throw Error('供应商密钥不可用')
    return openKey(routing)
   }
   if(!sameRoute(current(),routing))throw Error('供应商或模型已切换，请重新提交')
-  await enqueue(f,routing)
-  running=true;msg('已加入本机队列。');await sync()
+  const job=await enqueue(f,routing)
+  if(!f.get('task'))await clearVideo()
+  msg('已提交，请在视频列表查看进度。')
+  await sync()
+  if(batch)await waitForReceipt(job.id)
  }finally{
+  root.inert=false
   sending=false;$('trial').disabled=$('go').disabled=running
   if(!running){meter.hidden=true;label.textContent='空闲';eta.textContent='等待提交'}
  }
@@ -1860,25 +1917,8 @@ async function run(create,lookup=false,trial=false){
 }
 $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('check').onclick=()=>run(false);$('import').onclick=()=>run(false,true)
 
- function draw(j,x){
- meter.hidden=!j&&!sending
- cancel.hidden=!j?.waiting
- if(j)cancel.onclick=async()=>{try{await api('unqueue',j.id);await sync()}catch(e){msg(e.message)}}
- if(!running&&!sending)update()
- if(running&&!j)msg(({'已完成':'已完成，请到我的素材查看。','已取消':'已取消排队，未提交新任务。'})[x.jobs.find(t=>t.slot===slot)?.state]||'请展开下方「待处理」查看原因。')
- running=!!j
- for(let el of root.querySelectorAll('input,button,textarea,select'))if(el!==cancel&&el!==duplicate)el.disabled=running||sending
- fileName.textContent=j?.name||''
- if(!j&&sending)return
- if(!j){const previous=x.jobs.find(v=>v.slot===slot);label.textContent=sending?'正在提交':previous?.state||'空闲';eta.textContent=sending?'正在传输素材':'等待提交';bar.value=0;return}
- let elapsed=Math.max(0,x.now-(j.start||x.now))
- const upload=j.state==='上传素材'
- const pct=upload&&j.total?Math.floor(j.sent/j.total*100):null
- if(pct===null)bar.removeAttribute('value');else bar.value=pct
- label.textContent=(j.waiting?'本机排队':j.state)+(pct===null?'':' · '+pct+'%')
- fileName.textContent=catalog[routeOf(j).provider].name+' · '+(j.trial?'测试 · ':j.parent?'正式 · ':'')+(j.detail||j.name);fileName.title=j.name
- const pred=forecast(j.seconds,j.quality,routeOf(j))
- eta.textContent='累计已用 '+fmt(elapsed)+' · '+(j.state==='云端生成'?cloudEta(j,x.now):upload&&pct===100?'等待平台确认':j.cloud?'云端实际 '+fmt(j.cloud):pred?'预计云端另需 '+fmt(pred.time):'等待平台状态')
+ function draw(){
+  if(!sending){meter.hidden=true;label.textContent='空闲';update()}
  }
  function recover(id){$('task').value=id;$('resume').open=true;$('resume').scrollIntoView()}
   const provider=$('supplier'),model=$('variant'),editGroup=category==='edit'
@@ -2191,7 +2231,7 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
  }
  async function appendPictures(files){
   if(disposed||restoring||loading||reading)return '素材读取中'
-  if(running||sending||lookupSlot(slot))return '执行或排队中'
+  if(running||sending||lookupSlot(slot))return '正在提交'
   const target=images,missing=[]
   for(const file of files){
    let duplicate=false
@@ -2204,7 +2244,7 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
   }
   if(!missing.length)return '已包含所选图片'
   if(target!==images||disposed||loading||reading)return '素材已变化'
-  if(running||sending||lookupSlot(slot))return '执行或排队中'
+  if(running||sending||lookupSlot(slot))return '正在提交'
   if(images.length+missing.length>limit)return '剩余名额不足'
   // The gallery has already validated these files. Keep separate URLs for independent removal.
   for(const file of missing)images.push({file,url:URL.createObjectURL(file)})
@@ -2216,7 +2256,7 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
   return !video&&!clipPending&&!restoring&&!disposed&&!running&&!sending&&!$('sourceLink').value.trim()&&!extras.length
  }
  function quote(){
-  if(disposed||running||sending)throw Error('执行或排队中')
+  if(disposed||running||sending)throw Error('正在提交')
   if(clipPending||restoring||loading||reading)throw Error('素材读取中')
   const routing=current(),form=buildForm(true,false,false,true)
   const quality=form.get('quality'),i=Number(form.get('inputSeconds')),o=Number(form.get('outputSeconds'))
@@ -2305,7 +2345,7 @@ const activeScene=()=>sceneBy(sceneId)
 const titleOf=s=>s.name||'场景'+('一二三四五六七八九十'[s.id-1]||s.id)
 const sceneTag=j=>sceneBy(j.sceneId)?.name||''
 const slotsOf=s=>[...s.person,...s.edit]
-const lookupSlot=k=>historyData.find(j=>j.slot===k&&!j.end)
+const lookupSlot=id=>panels.get(id)?.busy()
 function local(key,value){
  const write=arguments.length>1
  return new Promise((resolve,reject)=>{
@@ -2350,7 +2390,7 @@ $('resetScene').onclick=async()=>{
  $('resetOtherLabel').hidden=!scene[other].length
  $('resetOtherText').textContent='同时清空「'+label(other)+'」的 '+scene[other].length+' 张任务卡及其草稿'
  ok.disabled=blocked();cancel.disabled=false
- info.textContent=ok.disabled?'场景内有任务正在执行、排队或读取素材，请稍后再试。':'重置后无法撤销。'
+ info.textContent=ok.disabled?'场景内有任务正在提交或读取素材，请稍后再试。':'重置后无法撤销。'
  cancel.onclick=()=>dialog.close()
  dialog.oncancel=e=>{if(cancel.disabled)e.preventDefault()}
  dialog.showModal()
@@ -2385,12 +2425,27 @@ $('resetScene').onclick=async()=>{
   finally{cancel.disabled=select.disabled=also.disabled=false}
  }
 }
-function priorReason(jobs,id){
- const records=jobs.filter(j=>j.slot===id&&j.state!=='已取消')
- if(records.some(j=>!j.end))return '执行或排队中'
- if(records.some(j=>j.state==='已完成'||j.raw))return '已生成'
- if(records.length)return '已有提交记录，请单独核对'
- return ''
+function priorReason(rows,id){
+ return lookupSlot(id)?'正在提交':''
+}
+async function waitForReceipt(id){
+ // Only serialize submission. Polling and post-processing continue independently.
+ for(;;){
+  const job=await get('job:'+id)
+  if(!job)throw Error('未找到任务，请核对视频列表')
+  if(job.task)return
+  if(job.end)throw Error('提交未获平台确认，请检查视频列表中的红框任务')
+  await new Promise(resolve=>setTimeout(resolve,750))
+ }
+}
+async function compactBatch(scene,ids,revision){
+ if(ids.length<=3||workspace.revision!==revision)return
+ const removed=['person','edit'].flatMap(k=>scene[k].slice(3).filter(id=>ids.includes(id)))
+ if(!removed.length)return
+ if(await modify('compact',{id:scene.id,submitted:ids,revision})){
+  for(const id of removed)await panels.get(id)?.discardDraft()
+  showScene()
+ }
 }
 function queueRow(label,info,amount){
  const row=node($('queueList'),'div','')
@@ -2417,8 +2472,8 @@ $('startScene').onclick=async()=>{
   const [fresh,hist]=await Promise.all([api('workspace'),api('history')])
   if(closed)return
   if(fresh.revision!==workspace.revision)throw Error('工作区已变化，请刷新后重新核对。')
-  const scene=activeScene(),revision=workspace.revision,limit=workspace.limit
-  $('queueScope').textContent=titleOf(scene)+' · 正式生成 · 全部场景共用 '+limit+' 个并发位置'
+  const scene=activeScene(),revision=workspace.revision
+  $('queueScope').textContent=titleOf(scene)+' · 正式生成 · 按清单顺序提交平台'
   const keys=new Map()
   for(const kind of ['person','edit']){
    for(const [index,id] of scene[kind].entries()){
@@ -2450,11 +2505,12 @@ $('startScene').onclick=async()=>{
    for(const [title,reason] of skipped)node(group,'div',title+' · '+reason)
    group.open=!entries.length
   }
-  note.textContent=entries.length?'确认后自动排队并付费生成，请保持创作页在前台。实际费用以供应商账单为准。':'没有可提交的任务。请查看跳过原因。'
+  note.textContent=entries.length?'确认后依次提交平台付费生成，请保持创作页在前台。实际费用以供应商账单为准。':'没有可提交的任务。请查看跳过原因。'
   ok.disabled=!entries.length
   ok.onclick=async()=>{
    if(busy||closed||!entries.length)return
    busy=true;ok.disabled=true;cancel.disabled=true
+   const accepted=[]
    let submitted=0
    const issues=[]
    try{
@@ -2463,16 +2519,17 @@ $('startScene').onclick=async()=>{
     for(const x of entries){
      const reason=priorReason(history.jobs,x.id)
      if(reason){issues.push(x.label+' · '+reason);continue}
-     total.textContent='正在提交 '+x.label+' · 已入队 '+submitted+' / '+entries.length
+     total.textContent='正在提交 '+x.label+' · 已提交 '+submitted+' / '+entries.length
      try{
       await x.card.enqueueQuote(x)
-      submitted++
-     }catch(e){issues.push(x.label+' · '+e.message);break}
+      accepted.push(x.id);submitted++
+     }catch(e){issues.push(x.label+' · '+e.message)}
     }
+    if(accepted.length>3)await compactBatch(scene,accepted,revision)
    }catch(e){issues.push(e.message)}
    finally{
     total.textContent='已提交 '+submitted+' / '+entries.length+' 个任务'
-    note.textContent=issues.length?issues.join('；')+'。未提交的任务不会自动重试，请核对进度。':'已按并发设置排队，可在各任务卡片查看进度。'
+    note.textContent=issues.length?issues.join('；')+'。未提交的任务不会自动重试，请核对进度。':'已提交，请在视频列表查看进度。'
     ok.hidden=true;cancel.disabled=false;cancel.textContent='关闭';busy=false
     sync()
    }
@@ -2484,40 +2541,23 @@ function matches(j){
  return (!choice||(choice==='none'?!sceneTag(j):String(j.sceneId)===choice))&&[sceneTag(j),j.name,routeName(routeOf(j))].join(' ').toLowerCase().includes(query)
 }
 function refreshTasks(x){
- const busy=x.jobs.filter(j=>!j.end),queued=busy.filter(j=>j.waiting).length
+ const busy=x.jobs.filter(j=>!j.end)
  for(const b of $('types').children){
-  const n=busy.filter(j=>activeScene()[b.dataset.kind].includes(j.slot)).length
+  const n=busy.filter(j=>j.sceneId===sceneId&&j.sceneKind===b.dataset.kind).length
   b.textContent=(b.dataset.kind==='person'?'人物替换':'AI 视频编辑')+(n?' · '+n:'')
  }
- $('load').textContent='执行中 '+(busy.length-queued)+' / '+workspace.limit+(queued?'　排队 '+queued:'')
+ $('load').textContent='进行中 '+busy.length+' 条'
  for(const s of workspace.scenes){
-  const count=busy.filter(j=>slotsOf(s).includes(j.slot)).length
+  const count=busy.filter(j=>s.id===j.sceneId).length
   const badge=$('running'+s.id)
   if(badge)badge.textContent=count?count+' 进行中':''
  }
- panels.forEach((p,k)=>p.draw(lookupSlot(k),x))
+ panels.forEach((p,k)=>p.draw())
 }
 function destination(j){
  const s=sceneBy(j.sceneId)||activeScene(),kind=j.sceneKind||s.kind
  const slots=s[kind]
- const slot=[j.slot,...slots].find(n=>slots.includes(n)&&!lookupSlot(n)&&!panels.get(n)?.busy())
- if(slot==null)throw Error('请先在「'+titleOf(s)+'」新增空闲任务卡片。')
- return slot
-}
-async function focusJob(j,recover=false){
- const s=sceneBy(j.sceneId)||activeScene(),k=j.sceneKind||s.kind
- if(videoPage){
-  videoPage=false
-  history.replaceState(null,'',location.pathname)
-  navigation()
- }
- sceneId=s.id
- if(s.kind!==k&&!await modify('kind',{kind:k}))return
- showScene()
- const slot=recover?destination(j):historyData.find(x=>x.parent===j.id||x.continuedFrom===j.id||x.id===j.id)?.slot
- const card=panels.get(slot)
- if(recover&&card)card.recover(j.task)
- ;(card?.root||$('desk')).scrollIntoView({block:'start',behavior:'smooth'})
+ return slots.includes(j.slot)?j.slot:slots[0]??activeScene()[activeScene().kind][0]??0
 }
 function rename(s){
  sceneId=s.id;showScene()
@@ -2572,12 +2612,7 @@ $('toVideos').onclick=()=>$('videos').scrollIntoView({behavior:'smooth'})
 $('search').oninput=$('filter').onchange=()=>{page=1;if(latest)sync()}
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close()
 function openKey(r){activateProvider(r);$('dlg').showModal()}
-$('limitCount').onchange=async e=>{
- await modify('limit',{limit:+e.target.value})
- e.target.value=workspace.limit
- if(latest)refreshTasks(latest)
-}
-$('config').onclick=()=>{$('limitCount').value=workspace.limit;$('options').showModal();refreshBalance()}
+$('config').onclick=()=>{$('options').showModal();refreshBalance()}
 const presetLabels={person:'人物替换',edit:'AI 视频编辑'}
 const presetCategory=item=>item.category||'person'
 function displayPreset(p,kind=activeScene().kind){
@@ -2755,7 +2790,7 @@ async function appendScenePictures(scene,files){
   for(const [i,id] of scene[kind].entries()){
    const label=(kind==='person'?'人物替换':'AI 视频编辑')+' '+String(i+1).padStart(2,'0')
    try{
-    if(lookupSlot(id)){results.push([label,'执行或排队中']);continue}
+    if(lookupSlot(id)){results.push([label,'正在提交']);continue}
     if(!panels.has(id))setup(id,scene,kind,i)
     const card=panels.get(id)
     await card.ready
@@ -2769,7 +2804,7 @@ async function appendScenePictures(scene,files){
 }
 async function choosePictures(room,accept,report){
  const scene=activeScene(),all=$('applyScene')
- $('sceneScope').textContent=titleOf(scene)+' · 人物替换 '+scene.person.length+' 个，AI 视频编辑 '+scene.edit.length+' 个。批量追加会跳过执行中、排队中或名额不足的任务。'
+ $('sceneScope').textContent=titleOf(scene)+' · 人物替换 '+scene.person.length+' 个，AI 视频编辑 '+scene.edit.length+' 个。批量追加会跳过提交中或名额不足的任务。'
 
  const box=$('galleryPicker'),grid=$('pickerGrid'),ok=$('applyPictures'),chosen=[]
  const current=await local('gallery')

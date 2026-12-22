@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src blob: 'self'; connect-src 'self' https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm https://gengen.farm https://api.apimodels.app https://api.siray.ai https://*.siray.ai https://r2.apimodels.app https://open.er-api.com; img-src blob: data: 'self' https://gengen.farm https://storage.googleapis.com; media-src blob: https:; base-uri 'none'; form-action 'none'"><link rel="icon" href="data:,"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="映像"><meta name="theme-color" content="#0c0f14"><title>映像 · 人物替换</title>
+<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src blob: 'self'; connect-src 'self' https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm https://gengen.farm https://api.apimodels.app https://api.siray.ai https://*.siray.ai https://r2.apimodels.app https://open.er-api.com; img-src blob: data: 'self' https://gengen.farm https://storage.googleapis.com; media-src blob: https:; base-uri 'none'; form-action 'none'"><link rel="icon" href="data:,"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Frame Studio"><meta name="theme-color" content="#0c0f14"><title>Frame Studio v2.0</title>
 <style>
 *{box-sizing:border-box}body{background:#0c0f14;color:#eef1f7;font:14px/1.6 -apple-system,sans-serif;margin:5vh auto;padding:0 4%;max-width:1260px;color-scheme:dark}header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:22px}h1{font-size:21px;margin:0}b{color:#65e2d7}.right{margin-left:auto}main{background:#181d25;border:1px solid #323943;border-radius:28px;overflow:hidden}section{padding:24px 28px}textarea{width:100%;height:184px;resize:vertical;background:transparent;border:none;color:#ced5e1;font:16px/1.7 system-ui;margin:12px 0;outline-color:#55dacf}button,select,input:not([type=checkbox]),.pill,a{border:0;border-radius:11px;padding:10px 14px;background:#2b3340;color:#eef1f7;font:inherit;cursor:pointer;text-decoration:none}button:hover,select:hover,a:hover{background:#3b4656}.flat{background:none;padding:4px 8px;color:#acbacb}.tray{background:#222934;padding:18px;border-radius:18px}.tile{display:grid;place-content:center;text-align:center;width:124px;height:144px;border:1px dashed #617084;border-radius:13px;cursor:pointer;overflow:hidden;background:#1d2430}.tile:hover{border-color:cyan}.tile span{font-size:31px;color:#b4c3d4}.tile img,.tile video{width:122px;height:140px;object-fit:contain}small,summary,.hint{color:#a7b2c2;font-size:13px}summary{cursor:pointer;margin-top:12px}footer{border-top:1px solid #303744;padding:18px 24px;gap:8px}#go{background:#66e6d8;color:#102827;font-weight:700;border-radius:24px}button:disabled{opacity:.5}#status{color:#8be2db;overflow-wrap:anywhere}#result{display:block;max-width:100%;max-height:55vh;margin:16px auto}dialog{background:#1d2430;color:white;border:1px solid #445064;border-radius:18px;width:min(440px,95%)}dialog::backdrop{background:#0009}#secret{width:100%;margin:16px 0}input{accent-color:#52d3cc}#symbol{background:#63dfd2;color:#13232b;padding:3px 10px;border-radius:10px;font-size:20px} @media(max-width:620px){section,footer{padding:14px}.tile{width:102px}body{padding:0 3%}.pill,select{padding:8px}}
 [hidden]{display:none!important}dialog{overflow-wrap:anywhere;text-align:center}body{padding-bottom:env(safe-area-inset-bottom)}button,select,input{min-height:44px}input[type=file]{min-height:0}#share{background:#66e6d8;color:#102827}#info{overflow-wrap:anywhere} @media(max-width:1024px){body{margin:20px auto;padding:0 3%}textarea{height:155px}#result{width:100%}button,select,input{font-size:16px}header{gap:7px}.tray .row{justify-content:center}.tile{width:clamp(100px,28vw,164px)}.tile img,.tile video{width:100%;object-fit:contain}section{padding:16px}footer{padding:14px}#go{flex:1;min-width:140px}}
@@ -27,17 +27,7 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 @media(max-width:820px){.meter{padding:11px}#meters{gap:7px}.meter .row{gap:4px}.meter .eta{white-space:normal}}
 @media(max-width:600px){#meters{grid-template-columns:1fr}.meter progress{margin:6px 0}}
 .retry{color:#66e6d8;width:100%;margin:6px 0}.meter small{white-space:normal;overflow-wrap:anywhere}.meter progress:indeterminate{opacity:.7;animation:pulse 1.8s infinite alternate}@keyframes pulse{to{opacity:.35}}
-#pendingBox{margin:0 0 20px;padding:12px 18px;background:#181d25;border-radius:14px}#pendingTitle{font-size:15px;color:#f5c88a;margin:0}#pendingList article{margin-top:10px}#pendingList .actions{display:flex;justify-content:flex-end}#pendingList .actions>*{padding:7px 18px}#pendingList .metrics{max-width:480px}#pendingList .retry{width:auto}#pendingList article>strong{display:block}[id$=trial],.promote{color:#7af0df;border:1px solid #56cbbb;background:#173435;font-weight:600}.promote{display:block;width:100%;margin-top:10px}.trialNote{display:block;margin:0 0 14px}article .typeTag{color:#82e5dc;font-size:13px;margin:6px 0}.lengths{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 22px;background:#151b22}.lengths select{width:108px;padding:8px;color:#75eee0;cursor:pointer}.lengths small{flex-basis:100%}.lengths button{margin-left:auto} #pairdlg{max-width:94vw;text-align:left}#pairdlg hr{border:0;border-top:1px solid #414955;margin:20px 0}#pairdlg button{margin-top:6px}#pairdlg p{color:#b8c5d2}#status{white-space:pre-wrap} #localHint{display:block;margin:0 0 16px}
-@media(min-width:641px) and (max-width:980px){footer{display:grid;grid-template-columns:auto auto 1fr 1fr;align-items:center;gap:10px}footer [id$=price]{grid-column:1/3;justify-self:start;margin:0}footer [id$=trial],footer [id$=go]{width:100%;padding:10px 6px}footer select{min-height:40px}}
-#pairdlg{width:min(680px,94vw);max-height:90dvh;padding:20px;overscroll-behavior:contain}
-#pairdlg label{font-weight:600}
-#pairdlg .prefLine{margin-top:14px}
-#pairdlg .localWords{background:#0e141b;border:1px solid #394657;border-radius:12px;height:clamp(104px,14dvh,176px);padding:12px;display:block;margin:6px 0;width:100%;font:16px/1.5 -apple-system,sans-serif;resize:vertical}
-#pairdlg .localWords:focus{outline:2px solid #61e3ce}
-#savePref{background:#71e3d2;color:#102523;font-weight:600}#pairdlg #prefMsg{margin:10px 0;color:#84e7d9;min-height:1.5em}
-#pairdlg .prefActions{gap:8px}#pairdlg .prefActions button{min-height:44px;padding:8px 12px}
-#pairdlg p{margin:10px 0}#pairdlg hr{margin:14px 0}
-#providerGroup:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:1 0 100%;grid-column:1/-1;min-width:0}
+#pendingBox{margin:0 0 20px;padding:12px 18px;background:#181d25;border-radius:14px}#pendingTitle{font-size:15px;color:#f5c88a;margin:0}#pendingList article{margin-top:10px}#pendingList .actions{display:flex;justify-content:flex-end}#pendingList .actions>*{padding:7px 18px}#pendingList .metrics{max-width:480px}#pendingList .retry{width:auto}#pendingList article>strong{display:block}[id$=trial],.promote{color:#7af0df;border:1px solid #56cbbb;background:#173435;font-weight:600}.promote{display:block;width:100%;margin-top:10px}.trialNote{display:block;margin:0 0 14px}article .typeTag{color:#82e5dc;font-size:13px;margin:6px 0}.lengths{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 22px;background:#151b22}.lengths select{width:108px;padding:8px;color:#75eee0;cursor:pointer}.lengths small{flex-basis:100%}.lengths button{margin-left:auto} #providerGroup:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:1 0 100%;grid-column:1/-1;min-width:0}
 #providerGroup select{max-width:100%;min-width:0}
 #providerGroup #provider{color:#75eee0}
 #pricing{font-size:12px;line-height:1.55;flex:1 1 295px}
@@ -45,20 +35,6 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 @media(max-width:620px){#providerGroup{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
 #providerGroup select{width:100%;font-size:14px;padding:8px 5px}
 #pricing,#bal{grid-column:1/-1}#bal{justify-self:start;padding:6px 10px}}
-.cloudTools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px}
-.cloudTools>*{padding:9px 3px;font-size:14px;text-align:center}
-.cloudTools a{color:#75eee0}
-.cloudMore summary{color:#75eee0;line-height:32px;margin-top:6px}
-.cloudMore .flat{padding:3px 0;color:#75eee0;min-height:32px}
-.actions .gallery{color:#081718;background:#71e7db;font-weight:600}
-.cloudTools>:not([hidden]):nth-child(odd of :not([hidden])):nth-last-child(1 of :not([hidden])){grid-column:1/-1}
-#galleryHelp{width:min(440px,92vw);text-align:left;padding:22px}
-#galleryHelp p{line-height:1.7}
-#galleryHelp a,.cloudTools .gallery{display:block;color:#081718;background:#71e7db;font-weight:600;text-align:center}
-#galleryHelp a{margin-top:14px}
-#galleryHelp #installPhotos{background:#2b3340;color:#71e7db}
-.cloudTools .gallery{grid-column:1/-1}
-
 .hw{display:grid;gap:12px;min-width:0}
 .hw .row{gap:8px}.hw small{line-height:1.55;overflow-wrap:anywhere}
 .hw input:not([type=checkbox]),.hw select{max-width:100%;min-width:0}
@@ -81,55 +57,316 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 #compare input{width:100%;padding:0;accent-color:#71e3d2}
 #compare:fullscreen,#compare.wide{width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0}
 @media(max-width:600px){.hw .asset{grid-template-columns:minmax(0,1fr)}#compare .pair{flex-direction:column}#compare video{height:26dvh}#compare .solo video{height:54dvh}#compare .row{gap:5px}#compare button{padding:6px 9px}}
+.cloudTools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px}
+.cloudTools>*{padding:9px 3px;font-size:14px;text-align:center}
+.cloudTools a{color:#75eee0}
+.cloudMore summary{color:#75eee0;line-height:32px;margin-top:6px}
+.cloudMore .flat{padding:3px 0;color:#75eee0;min-height:32px}
+.actions .gallery{color:#081718;background:#71e7db;font-weight:600}
+.cloudTools>:not([hidden]):nth-child(odd of :not([hidden])):nth-last-child(1 of :not([hidden])){grid-column:1/-1}
+#galleryHelp{width:min(440px,92vw);text-align:left;padding:22px}
+#galleryHelp p{line-height:1.7}
+#galleryHelp a,.cloudTools .gallery{display:block;color:#081718;background:#71e7db;font-weight:600;text-align:center}
+#galleryHelp a{margin-top:14px}
+#galleryHelp #installPhotos{background:#2b3340;color:#71e7db}
+.cloudTools .gallery{grid-column:1/-1}
+
+:root{--mint:#74ead3;--edge:#2b343f;--mute:#94a4b7;--panel:#171d25;--field:#10151c}
+body{max-width:1840px;padding:0 28px 42px;margin:0 auto;background:#0e1218;color:#edf2f8;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+header{height:78px;border-bottom:1px solid var(--edge);gap:10px;margin-bottom:0}
+.brand{display:flex;gap:11px;align-items:center}
+.brand h1{font-size:21px;letter-spacing:-.6px}.brand span{font-size:11px;color:var(--mint);border:1px solid #2a544f;padding:1px 6px;border-radius:6px}
+button,select,a,input:not([type=checkbox]){border-radius:8px;background:#252e3a;min-height:35px;padding:7px 11px;font-size:13px;max-width:100%}
+button:hover,a:hover,select:hover{background:#344152}button:disabled{cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--mint)}
+#workspace{display:grid;grid-template-columns:180px minmax(0,1fr);gap:26px}
+aside{padding:26px 17px 20px 0;border-right:1px solid var(--edge);height:calc(100vh - 78px);position:sticky;top:0;overflow:auto}
+.rail{padding:0 6px 12px;color:var(--mute)}
+#addScene{font-size:18px;padding:1px 8px;min-height:30px}
+.scene{display:flex;align-items:center;gap:1px;border-radius:10px;margin:4px 0;color:#c1ccda}
+.scene button,#toVideos{background:none;text-align:left;color:inherit}
+.scene button:first-child{flex:1;min-width:0;overflow-wrap:anywhere;padding:12px;font-size:14px}
+.scene button:last-child{opacity:.52;font-size:16px;padding:6px}
+.scene:hover{background:#1c2430}.scene.active{color:var(--mint);background:#183835;font-weight:600}
+.scene small{display:block;font-size:11px}.scene small:empty{display:none}
+hr{border:0;border-top:1px solid var(--edge);margin:18px 0}
+#desk{min-width:0;padding-top:21px}
+#renameScene{background:none;font-weight:650;font-size:23px;padding:0;overflow-wrap:anywhere}
+#load{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.switch{margin:12px 0 18px}
+#types{display:flex;padding:4px;gap:4px;background:#080c11;border:1px solid var(--edge);border-radius:11px}
+#types button{padding:7px 19px;color:var(--mute);background:none;font-size:14px}
+#types button[aria-pressed=true]{color:var(--mint);background:#203732}
+#addCard{border:1px solid #387066;color:var(--mint);background:#162b29}
+#panels{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+.task{min-width:0;overflow:hidden;background:var(--panel);border:1px solid #303b49;border-radius:17px}
+.cardTop{padding:13px 17px;border-bottom:1px solid var(--edge)}
+.cardTop strong{font-size:16px}.cardTop b{font-size:12px;font-weight:500}
+.closeCard{font-size:20px;background:transparent;color:var(--mute);min-height:26px;padding:0 5px}
+.closeCard:hover{color:#ffa280}
+.inlineProgress{padding:9px 16px;background:#122e2d}
+.inlineProgress small{display:block;overflow-wrap:anywhere}.inlineProgress progress{height:6px;margin:0 0 6px}
+#panels main{border:0;background:transparent;border-radius:0}
+#panels main section{padding:15px 16px 8px}
+.route{display:grid;grid-template-columns:minmax(100px,34%) minmax(0,1fr);gap:7px;margin-bottom:12px}
+.task select{font-size:13px;padding:7px;min-width:0;max-width:100%;text-overflow:ellipsis}
+.task .row{gap:6px}
+.task [id$=count]{font-size:11px}
+.task .flat{font-size:12px;padding:3px 4px;min-height:28px;color:#abbacf}
+.task [id$=promptTitle]{font-size:13px}
+.task textarea,#library textarea{width:100%;height:132px;border:1px solid #303c49;background:var(--field);border-radius:10px;margin:8px 0;padding:11px 12px;font:14px/1.62 -apple-system,sans-serif;display:block;color:#d5dfe9}
+.chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.chips button{font-size:12px;min-height:27px;padding:4px 9px;background:#263341;color:#bed2e5;overflow-wrap:anywhere}
+.chips button[aria-pressed=true],.chips button:hover{background:#20463f;color:var(--mint)}
+.tray{padding:4px 0 0;background:none}
+.tray>.row>div:last-child{width:100%;font-size:12px;color:var(--mute);overflow-wrap:anywhere}
+.tray>.row>div:last-child br{display:none}
+.tray>.row>div:last-child strong{margin-right:6px;font-weight:400}
+.tray .tile,.tray .thumb{flex:1 1 75px;min-width:74px;width:auto;max-width:100%;height:95px;border-radius:10px;position:relative}
+.tile span{font-size:19px}.tile video,.tile img,.thumb img{width:100%;height:95px;object-fit:contain}
+.tray .tile{display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;background:#121922;border-color:#3e5264}
+.tray small,.task small,.task summary,.task .hint{font-size:12px;line-height:1.5}
+.task summary{margin:4px 0}.task details{margin:6px 0}
+.task [id$=hw]{margin:0 0 10px}.task [id$=hwAssets]{padding:0 16px;gap:3px}
+.task .keep label{font-size:12px;min-height:30px}.task .keep{gap:0 7px}
+.task .lengths{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:2px 16px 8px;font-size:12px}
+.task .lengths label{display:flex;align-items:center;gap:4px;flex:1;white-space:nowrap}
+.task .lengths button{background:none;color:var(--mint);padding:3px;font-size:12px}
+.task .lengths small{flex:1 0 100%}
+.task footer{padding:12px 16px;display:flex;flex-wrap:wrap;gap:7px}
+.task .pill{background:none;padding:0;font-size:12px;min-height:auto;color:var(--mute)}
+.task [id$=price]{flex-basis:100%;font-size:13px;color:#d8e3ed}
+#panels [id$=go]{flex:1;min-width:100px;border-radius:9px;background:var(--mint)}
+.task>.trialNote,.task>.hint,.task>details,.task>[role=status]{display:block;margin:0 16px 10px;color:var(--mute);font-size:12px}
+.task>[role=status]{color:var(--mint)}
+#videos{margin-top:28px;border-radius:17px;border-color:var(--edge)}
+#videos section{padding:18px}#videos h1{font-size:18px}
+#search{width:176px}#list{max-height:none}#list article{min-width:0}
+#list article>button:first-of-type:not(.promote){margin:6px 4px 6px 0;color:var(--mint)}
+#library,#options,#rename{text-align:left;width:min(550px,94vw);padding:22px}
+dialog h2,dialog h3{margin:5px 0 12px}
+#library textarea{height:200px}#library input,#rename input{width:100%;margin-top:12px}
+#library small{display:block;margin:4px 0 10px}
+#avatar{width:74px;height:92px;object-fit:cover;border-radius:8px}
+.primary{background:var(--mint);color:#12211f;font-weight:600}
+#options .row{margin-top:12px}
+@media(max-width:1380px){#workspace{grid-template-columns:145px minmax(0,1fr);gap:18px}body{padding:0 18px 40px}#panels{gap:11px}}
+@media(max-width:850px){#workspace{display:block}aside{position:static;height:auto;padding:12px 0 0;border:none;display:flex;align-items:center;gap:10px}.rail strong,aside hr,#toVideos{display:none}.rail{padding:0}#scenes{display:flex;overflow:auto;white-space:nowrap}.scene{flex-shrink:0}#desk{padding-top:10px}}
+@media(max-width:700px){#panels{grid-template-columns:minmax(0,1fr)}header{gap:5px;min-height:70px;height:auto;padding:10px 0}.brand{gap:5px}.brand h1{font-size:16px}.brand span{display:none}body{padding:0 10px 20px}#types button{padding:6px 10px}#videos section{padding:10px}}
+.task .lengths button{min-height:22px;font-size:11px}
+.task .lengths{padding-bottom:4px}
+.task .lengths label{flex:1 1 40%}
+.task [id$=restoreTime]{margin-left:auto}
+.task .tray [id$=meta]{font-size:11px}
+.task footer [id$=price]{text-align:left;min-height:22px;padding:0;color:var(--mint);font-size:12px;flex-basis:auto;margin:0 auto 0 0}
+.task footer [id$=quality]{margin-left:0}
+.task footer [id$=ratio]{margin-right:0}
+.task footer:has([id$=trial]:not([hidden])) [id$=price]{flex-basis:100%}
+.task footer [id$=time]{flex-basis:100%}
+.task footer [id$=go]{min-height:38px}
+.task .hw>details{margin:0}
+.task [id$=moreKeep]{margin:2px 0}
+.task .route select{color:#dfeaf3}
+.task .route select:first-child{color:#79dfd4}
+#options p{color:#aab7c7;font-size:13px}
+#options #providerGroup select{flex:1 1 auto}
+.task .duplicate{padding:4px 9px;min-height:28px;color:#c0cddd;font-size:12px;background:transparent}
+.task .duplicate:hover{color:var(--mint);background:#213e3c}
+.task.copied{border-color:var(--mint)}
+.task .chips{margin:5px 0 11px;gap:7px}
+.task .chips .supplement{background:none;border:1px dashed #46605e;color:var(--mint)}
+.task .chips button[data-order]::before{content:attr(data-order);margin-right:5px;opacity:.8}
+.task .chips .supplement[aria-expanded=true]{border-style:solid}
+.task textarea[id$=supplement]{height:100px}
+.task .tooLong{color:#ffac95}
+
+/* Wide task cards */
+@media(min-width:701px){
+ .task{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+ .task>*{grid-column:1/-1;min-width:0}
+ .task>.hint{grid-column:1}
+ .task>.trialNote{grid-column:1}
+ .task>.trialNote:not([hidden])~.hint:empty{display:none}
+ .task>details:not([open]){grid-column:2;margin-left:0}
+ .task>details summary{margin:0}
+ .task>[role=status]:empty{display:none}
+ .cardTop{padding:9px 16px}
+ #panels .task>main{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,35%);grid-template-rows:auto 1fr;align-items:start;padding:15px 0 12px}
+ #panels .task>main>section{grid-row:1/3;min-width:0;padding:0 16px}
+ .task main>div,.task footer{grid-column:2;min-width:0}
+ .task footer{padding:6px 16px 0;border:0;background:transparent}
+ .task .tray{padding:0}
+ .task .lengths{padding-top:0}
+ .task .trialNote{margin-bottom:4px}
+ .task main input{max-width:100%}
+ .task main>section{border-right:1px solid var(--edge)}
+}
+@media(min-width:1100px){
+ #panels .task>main>section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.17fr);column-gap:18px;align-content:start}
+ .task main>section>*{grid-column:2;min-width:0}
+ .task main>section>.tray{grid-column:1;grid-row:1/7}
+ .task .tray .tile,.task .tray .thumb,.task .tray img,.task .tray video{height:110px}
+}
+#savedWords{margin:12px 0 16px;display:grid;gap:10px}
+#savedWords strong{font-size:13px;min-width:84px}
+#savedWords span{font-size:12px;color:var(--mute)}
+#savedWords button{max-width:100%;overflow-wrap:anywhere}
+#presetCategory{color:var(--mint)}
+
+/* Separate library and video views */
+header a{display:inline-flex;align-items:center;justify-content:center;color:inherit;text-decoration:none;white-space:nowrap}
+.videoPage #workspace{display:block}
+.videoPage aside,.videoPage #desk>.heading,.videoPage #desk>.switch,.videoPage #panels{display:none}
+.videoPage #videos{margin-top:0}
+#library{margin:22px auto;width:min(100%,1120px);padding:0;background:none;border:0;overflow:visible}
+#library h2{font-size:21px;margin:0 0 18px}
+#library h3{margin:0;font-size:16px}
+.libraryGrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:20px;align-items:start}
+.libraryGrid section{min-width:0;padding:22px;background:var(--panel);border:1px solid var(--edge);border-radius:16px}
+.libraryGrid section>h3{padding-bottom:18px}
+#library textarea{height:clamp(240px,40vh,560px);resize:vertical}
+#library hr{margin:22px 0}
+#library #savedWords{margin-bottom:0}
+#library #savedWords strong{width:100%;color:var(--mute);margin-top:6px}
+#library #libInfo{max-width:100%;overflow-wrap:anywhere}
+@media(max-width:850px){.libraryGrid{grid-template-columns:minmax(0,1fr);gap:12px}.libraryGrid section{padding:16px}}
+@media(max-width:530px){header a,header button{padding:6px;font-size:12px}header .brand svg{width:25px}header .brand h1{font-size:14px}}
+#assetHead h2{margin:0 0 16px;font-size:21px}
+#assetHead .portrait{padding:16px 20px;border:1px solid var(--edge);border-radius:16px;background:var(--panel);gap:16px;margin-bottom:20px}
+#photoInfo{display:block;color:var(--mute);margin:4px 0 10px}
+#assetHead .portrait>div{flex:1;min-width:210px}
+#assetHead #avatar{object-fit:contain;background:var(--field)}
+#library #savedWords h3{margin:0}
+@media(max-width:460px){header .brand{flex-basis:100%}header #videoNav{margin-left:0}header #backStudio{position:absolute;right:12px;top:10px}}
+
+#photoLibrary,#galleryPicker{background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:18px;text-align:left}
+#photoLibrary h3{margin:0}
+#galleryPicker{width:min(810px,95vw);max-height:88vh}
+.photoGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:12px}
+.photoGrid img{display:block;width:100%;height:138px;object-fit:contain;border-radius:8px;background:#0e1218}
+.galleryTile,#pickerGrid button{border-radius:12px;border:1px solid var(--edge);padding:8px;min-width:0;background:#111820;overflow-wrap:anywhere}
+.galleryTile.selected,#pickerGrid button[aria-pressed=true]{border-color:var(--mint);background:#173532;color:var(--mint)}
+.galleryTile .row{gap:5px;justify-content:space-between}
+.galleryTile button{padding:5px;font-size:12px}
+.galleryTile .pictureName{width:100%;text-align:left;background:none;overflow-wrap:anywhere;font-size:13px}
+.galleryTile .selected button,.galleryTile.selected button:disabled{opacity:1;color:var(--mint)}
+#pickerGrid{margin:15px 0;max-height:57vh;overflow:auto}
+#pickerGrid span{display:block;margin-top:6px}
+#pickerGrid button:disabled{opacity:.48}
+.task [id$=fromLibrary]{color:var(--mint);font-size:12px;margin-top:7px}
+#photoLibrary small{overflow-wrap:anywhere}
+@media(max-width:520px){.photoGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.galleryTile .row{gap:2px}.galleryTile button{padding:3px}}
+
+.task .tray .thumb{background:var(--field);border:1px solid var(--edge)}
+.task .thumb .photoDrag{display:block;background:var(--field);width:100%;height:100%;padding:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.task .thumb .photoDrag.movable{cursor:grab;touch-action:none}
+.task .thumb .photoDrag img{height:100%;object-fit:contain;pointer-events:none}
+.task .thumb .photoDrag span{right:auto;left:3px;top:auto;bottom:3px;font-size:12px;color:white;pointer-events:none}
+.task .thumb .dropPhoto{position:absolute;right:3px;top:3px;padding:0;background:#111b;width:26px;height:26px;min-height:26px;font-size:17px}
+.task .thumb.dragging{overflow:visible;z-index:3}
+.task .thumb.dragging .photoDrag{cursor:grabbing;opacity:.8;outline:2px solid var(--mint)}
+.task .thumb.placeHere{outline:2px solid var(--mint)}
+.task [id$=assembled]{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:#c8d8e4;max-height:210px;overflow:auto}
+#applyScene{border:1px solid #497e78;color:var(--mint);background:#183835}
+#applyScene:hover:not(:disabled){background:#25524c}
+#galleryPicker button:disabled{opacity:.5}
+#sceneScope{display:block;margin-top:12px;color:var(--mute);overflow-wrap:anywhere}
+@media(max-width:620px){
+ #galleryPicker>.row:last-of-type{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ #galleryPicker>.row:last-of-type a{justify-self:start}
+ #galleryPicker #applyScene,#galleryPicker #applyPictures{padding-inline:6px;min-height:40px}
+}
+#videoBatch{width:min(470px,92vw);padding:22px;text-align:left;overflow-wrap:anywhere}
+#batchProgress{width:100%;margin:16px 0;accent-color:var(--mint)}
+.task .tray [id$=vbox] small{color:var(--mint);font-size:11px}
+.task>[role=status]{overflow-wrap:anywhere}
+#sceneQueue{width:min(680px,94vw);max-height:90vh;text-align:left;padding:20px;background:var(--panel);border-radius:18px;border:1px solid var(--edge)}
+#sceneQueue h2{margin:0;font-size:19px}
+#queueTotal{color:var(--mint);font-size:17px;font-weight:600;margin:14px 0}
+#queueList{max-height:43vh;overflow:auto}
+#queueList>div{display:grid;grid-template-columns:auto 1fr auto;gap:12px;padding:10px 0;border-top:1px solid var(--edge);font-size:13px}
+#queueList span,#queueNote,#queueScope,#queueList details{color:var(--mute);font-size:13px;overflow-wrap:anywhere}
+#queueList details{margin-top:10px}
+#queueList summary{color:#e4be87;cursor:pointer}
+@media(max-width:520px){#queueList>div{grid-template-columns:1fr auto}#queueList span{grid-column:1/-1;grid-row:2}}
+#resetScene{background:transparent;border:1px solid #42505e;color:#c0ccdb}
+#resetScene:hover{background:#3b272b;border-color:#a85e63;color:#ffb7af}
+#resetDialog{width:min(480px,94vw);padding:22px;text-align:left;color:inherit;background:var(--panel);border:1px solid var(--edge);border-radius:16px}
+#resetDialog p{font-size:14px;line-height:1.65;color:#b8c6d5}
+#resetDialog #resetInfo{color:#ffc898}
+#resetPhotos{display:block;width:100%;margin:8px 0 14px}
+#resetOtherLabel{display:flex;align-items:center;gap:8px;color:#efb7ae;font-size:13px}
+#resetConfirm{border:1px solid #935257;background:#40292c;color:#ffb7af}
+#resetConfirm:disabled{opacity:.5}
+@media(max-width:560px){.heading #resetScene{margin-left:auto}.heading #renameScene{max-width:68%}.heading #load{min-width:28%;text-align:right}}
+
 </style>
-<header><strong id=symbol>◩</strong><h1>映像 · 人物替换</h1><button class=right id=pairing>本机设置</button><button id=settings>⚙　API 密钥</button></header>
-<div id=providerGroup hidden><select id=provider aria-label="供应商"></select><select id=model aria-label="模型"></select><button id=bal aria-live=polite>余额查询中…</button><small id=pricing></small></div>
-<small id=localHint>历史记录保存在本机。提交生成会将所选参考素材直传所选供应商 并产生费用。首次处理需下载约 31 MB 通用组件，请保持页面打开。</small><nav id=tabs role=tablist></nav><div id=panels></div><template id=editor><main><section id=hw class=hw hidden>
-<div class=row><b id=mode>AI 视频编辑</b><select id=kind aria-label="编辑类型"></select><small id=need></small></div>
-<div class=asset>
-<label><span id=sourceLabel>原始视频</span><input type=file id=original accept="video/mp4,video/quicktime"><video id=sample muted playsinline controls hidden></video><small id=sourceInfo></small></label>
-<label>参考图片 · 最多 7 张<input type=file multiple id=refs accept="image/jpeg,image/png,image/webp,image/heic,image/heif"><small>按选择顺序编号，点缩略图移除</small></label>
-</div>
-<div class=row id=refList></div>
-<details><summary>更多素材 · 参考音频 / 已有视频链接</summary>
-<small>音频可选，最多 10 段 MP3、WAV 或 M4A。仅 AI 音频模式发送。视频和音频本地编码兼容性待实测。</small>
-<input id=tracks type=file multiple accept="audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a">
-<button id=clearAssets>清空视频和音频</button>
-<div id=linkBlock><small>如有可供 Siray 读取的原片 HTTPS 地址，可粘贴代替视频编码。请选择同一原片用于计时、原声和对比。链接随任务保存在本机并发送至 Siray。</small><input id=sourceLink type=url autocomplete=off placeholder="可选 · https://…" aria-label="已有原片链接"></div></details>
-<div class=row><strong id=promptLabel>编辑指令</strong><button id=restoreHW class="right flat">恢复默认</button><button id=saveHW class=flat>存为本机默认</button></div>
-<textarea id=instruction maxlength=8000 placeholder="描述要修改的对象、位置和希望得到的效果"></textarea>
-<div id=preserve><b>保留原片内容</b><div class=keep id=keep></div><small id=appendix></small></div>
-<div class=row><select id=sound aria-label="音频处理"><option value=original>保留原声 · 本机合成</option><option value=ai>AI 生成音频</option><option value=mute>静音 · 本机去音轨</option></select>
-<select id=duration aria-label="全能参考输出时长"></select></div>
-<small id=hwHint></small><small>MP4 / MOV 单条 ≤ 100 MB，图片或音频单个 ≤ 10 MB。本机限制总计 100 MB。仅使用获同意的成年人和有权使用的素材，不支持公众人物。提交会将所选素材（含原片音轨）和指令直发 Siray 并产生费用。</small>
-</section><section id=legacy><div class=row><strong>生成提示词</strong><small id=count></small><button class="right flat" id=reset>恢复默认</button><button class=flat id=expand>⤢ 展开</button></div>
-<textarea id=words placeholder="输入提示词，或在「本机设置」中修改默认提示词" maxlength=8000 spellcheck=false></textarea>
+<header><div class=brand><svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#67e4cc"/><path d="M8 16V9H16M20 27H28V20M14 13L24 18L14 24Z" stroke="#102523" stroke-width="2.5" stroke-linejoin="round"/></svg><h1>Frame Studio</h1><span>v2.0</span></div>
+<a id=videoNav class=right href="#assets" target=_blank rel=noopener>我的素材</a><a id=presets href="#presets-person" target=_blank rel=noopener>提示词预设</a><button id=backStudio class=right hidden>返回创作</button><button id=config>其他设置</button></header>
+<dialog id=options><div class=row><h2>其他设置</h2><button class=right data-close>关闭</button></div>
+<h3>供应商与密钥</h3>
+<div id=providerGroup><select id=provider aria-label="设置供应商"></select><select id=model aria-label="模型价格"></select><button id=bal aria-live=polite>查询余额</button><small id=pricing></small></div>
+<div class=row><button id=settings>API 密钥</button><button id=pairing hidden>本机设置</button></div>
+<hr><h3>本机并发</h3><p>所有场景共用执行位置，超出时按顺序排队。空闲时可调整。生成将上传素材并计费。</p><label>同时执行 <select id=limitCount aria-label="本机并发"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select> 条</label>
+<p>请保持生成页面在前台。切换应用、锁屏或关闭网页可能中断处理。并发过高可能超出设备内存或供应商限额。</p><small id=basis></small></dialog>
+<main id=library hidden><h2>提示词预设</h2><div class=libraryGrid><section>
+<div class=row><h3>预设列表</h3><button id=newPreset class=right>＋ 新建</button></div>
+<div id=savedWords></div></section><section><h3 id=presetHeading>新建提示词</h3><label class=row>适用任务<select id=presetCategory><option value=person>人物替换</option><option value=edit>AI 视频编辑</option></select></label><input id=titleWord placeholder="名称，例如 近景人物替换" maxlength=48><textarea id=bodyWord placeholder="粘贴或输入提示词" maxlength=8000></textarea>
+<div class=row><small id=libInfo>预设仅保存在本机</small><button class="danger right" id=forget>删除</button><button class=primary id=savePreset>保存预设</button></div></section></div></main>
+<dialog id=rename><h2>重命名场景</h2><input id=sceneName maxlength=48 placeholder="留空使用默认名称"><p>修改后，该场景下已生成视频的标签也会更新。留空则不打标签。</p><div class=row><button data-close>取消</button><button class="primary right" id=saveName>保存</button></div></dialog>
+<dialog id=resetDialog aria-labelledby=resetTitle>
+<h2 id=resetTitle>全部重置</h2>
+<p id=resetScope></p>
+<label for=resetPhotos>参考图保留方式</label>
+<select id=resetPhotos></select>
+<label id=resetOtherLabel><input type=checkbox id=resetOther><span id=resetOtherText></span></label>
+<p>原片、附加素材、提示词选择、补充内容和任务参数将清空。已生成的素材、图库、提示词预设和其他场景不受影响。</p>
+<p id=resetInfo role=status></p>
+<div class=row><button id=resetCancel class=right>取消</button><button id=resetConfirm class=danger>确认重置</button></div>
+</dialog>
+<dialog id=sceneQueue aria-labelledby=queueTitle>
+<div class=row><h2 id=queueTitle>确认批量生成</h2><button class=right id=queueCancel>取消</button></div>
+<p id=queueScope></p>
+<div id=queueTotal role=status></div>
+<div id=queueList></div>
+<p id=queueNote></p>
+<div class=row><button id=queueConfirm class="right primary" disabled>确认并开始生成</button></div>
+</dialog>
+<dialog id=videoBatch><h2>批量导入原片</h2><div id=batchDetail role=status></div><progress id=batchProgress></progress><div class=row><small>仅创建本机任务，不自动生成。</small><button class=right id=batchStop>停止导入</button></div></dialog>
+<dialog id=galleryPicker><div class=row><h2>从参考图库选择</h2><button data-close class=right>关闭</button></div><div class=photoGrid id=pickerGrid></div>
+<div class=row><a href="#assets" target=_blank rel=noopener>管理图库 ↗</a><small id=pickerCount class=right></small><button id=applyScene disabled>添加到该场景全部任务</button><button class=primary id=applyPictures>添加到任务</button></div><small id=sceneScope></small></dialog>
+<div id=workspace><aside><div class="row rail"><strong>场景</strong><button id=addScene class=right title="新增场景" aria-label="新增场景">＋</button></div><nav id=scenes></nav><hr><button id=toVideos>我的素材 ↓</button></aside>
+<div id=desk><div id=assetHead hidden><h2>我的素材</h2><section id=photoLibrary><div class=row><h3>参考图库</h3><small id=photoCount></small><button id=pickPhoto class="right primary">＋ 上传参考图</button></div>
+<input type=file multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif" id=defaultFile hidden>
+<div class=row><small>点击名称可重命名。默认图用于人物替换，图片仅保存在本机浏览器。</small><button id=unset class="flat right">取消默认</button></div>
+<small id=photoInfo role=status></small><div id=photoList class=photoGrid></div></section>
+</div><div class="row heading"><button id=renameScene title="重命名场景"></button><span id=load class=right></span><button id=resetScene>全部重置</button><button id=startScene class=primary>全部开始生成</button></div>
+<div class="row switch"><div id=types><button data-kind=person>人物替换</button><button data-kind=edit>AI 视频编辑</button></div><button id=addCard class=right>＋ 新增任务</button></div>
+<p id=status role=status></p><div id=panels></div>
+<template id=editor><main><section><div class=route><select id=supplier aria-label="供应商"></select><select id=variant aria-label="模型"></select></div><div id=hw class=hw hidden><div class=row><b id=mode></b><select id=kind aria-label="编辑类型"></select><small id=need></small></div></div><div class=row><strong id=promptTitle>生成提示词</strong><small id=count></small></div>
+<div class=chips id=chips></div>
+<div id=extraWords hidden><textarea id=supplement maxlength=8000 spellcheck=false aria-label="补充提示词" placeholder="补充本次任务的要求，将接在选中的预设之后"></textarea></div>
+<details id=previewWords hidden><summary>查看合并提示词</summary><div id=assembled></div></details><textarea hidden id=words maxlength=8000 spellcheck=false></textarea>
 <div class=tray><div class=row>
-<div class=thumbs id=thumbs></div><label class=tile id=pbox for=photo><span>＋</span>人物照片<small id=nimg>0 / 3</small></label><input hidden type=file id=photo multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
-<label class=tile id=vbox for=clip><span>＋</span>原始视频</label><input hidden type=file id=clip accept="video/mp4,video/quicktime">
-<div><strong id=info>点击添加或拖入素材</strong><br><small id=meta>1–3 张人物照片 · 1 条原片</small><br><small>点 × 移除默认图再换图</small></div></div>
-<button type=button id=preset hidden>恢复默认照片</button><details><summary>参考素材要求与隐私说明</summary><small>照片 HEIC / JPG / PNG / WebP ≤ 10 MB，视频 MP4 / MOV ≤ 100 MB，至少 2 秒，最多上传前 15 秒。建议使用单人清晰镜头。仅使用已获同意的成年人及有权编辑的素材，不支持公众人物。生成时原片（含音轨）与照片将发送给选定供应商，部分平台生成可访问链接。成片为 AI 重绘，细节可能改变。</small></details></div></section>
-<div class=lengths id=timing><label>输入时长 <select id=ins aria-label="输入时长"><option value="">跟随原片</option></select></label><label>输出时长 <select id=outs aria-label="输出时长"><option value="">跟随原片</option></select></label><button id=restoreTime>跟随原片</button><small id=tip></small></div><footer><span class=pill id=time>◷　跟随原片</span>
-<select id=quality aria-label=分辨率><option>480P</option><option>720P</option><option>1080P</option></select><select id=ratio aria-label=画幅><option value=adaptive>画幅自适应</option><option>9:16</option><option>16:9</option><option>1:1</option><option>3:4</option><option>4:3</option></select>
-<strong class=right id=price>预计 ¥ —</strong><button id=trial>测试生成</button><button id=go>正式生成 ↑</button></footer></main>
-<small class=trialNote id=trialHint>测试仅上传前 2 秒和参考图至云端。素材保存在当前浏览器，测试与正式生成分别计费。</small><p class=hint id=note>标准档按输入和输出秒数合计收费。成片保留在当前浏览器。原始素材按任务保留，点击生成即上传并付费。</p>
+<div class=thumbs id=thumbs></div><label class=tile id=pbox for=photo><span>＋</span><small>本地上传</small><span id=photoName style="font:inherit">人物照片</span><small id=nimg>0 / 3</small></label><input hidden type=file id=photo multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
+<label class=tile id=vbox for=clip><span>＋</span>原始视频<small>多选分任务</small></label><input hidden type=file id=clip multiple accept="video/mp4,video/quicktime">
+<div><strong id=info>点击添加或拖入素材</strong><br><small id=meta>1–3 张人物照片 · 原片可多选</small><br></div></div>
+<button type=button id=fromLibrary>从图库选择</button> <button type=button id=preset hidden>恢复默认照片</button><details id=oldHelp><summary>参考素材要求与隐私说明</summary><small>照片 HEIC / JPG / PNG / WebP ≤ 10 MB，视频 MP4 / MOV ≤ 100 MB，至少 2 秒，最多上传前 15 秒。建议使用单人清晰镜头。仅使用已获同意的成年人及有权编辑的素材，不支持公众人物。生成时原片（含音轨）与照片将发送给选定供应商，部分平台生成可访问链接。成片为 AI 重绘，细节可能改变。</small></details></div></section>
+<div id=hwAssets class=hw hidden>
+<details><summary>更多参考素材与链接</summary>
+<div id=extraBlock>追加参考视频（最多 9 条）<input id=extra multiple type=file accept="video/mp4,video/quicktime"></div>
+参考音频（AI 音频模式，最多 10 段）<input id=tracks multiple type=file accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav">
+<div id=linkBlock>可选，已有同一原片的 HTTPS 直链时可代替视频编码<input type=url id=sourceLink placeholder="https://…"></div><button id=clearExtra>清空附加素材</button><br>
+<small>原片完整提交，不截取。素材共 ≤ 100 MB，单张图片或单段音频 ≤ 10 MB。仅使用已获同意的成年人及有权编辑的素材，不支持公众人物。素材与提示词由本机发往 Siray，视频及音频本地编码支持待实测。</small></details></div><div class=lengths id=timing><label>输入时长 <select id=ins aria-label="输入时长"><option value="">跟随原片</option></select></label><label>输出时长 <select id=outs aria-label="输出时长"><option value="">跟随原片</option></select></label><button id=restoreTime>跟随原片</button><small id=tip></small></div><footer><span class=pill id=time>◷　跟随原片</span>
+<select id=sound hidden aria-label="音频"><option value=original>保留原声</option><option value=ai>AI 生成音频</option><option value=mute>静音</option></select><select id=duration hidden aria-label="输出时长"></select><select id=quality aria-label=分辨率><option>480P</option><option>720P</option><option>1080P</option></select><select id=ratio aria-label=画幅><option value=adaptive>画幅自适应</option><option>9:16</option><option>16:9</option><option>1:1</option><option>3:4</option><option>4:3</option></select>
+<button class="right flat" id=price>费用与余额 ↗</button><button id=trial>测试生成</button><button id=go>正式生成 ↑</button></footer></main>
+<small class=trialNote id=trialHint>测试取前 2 秒，与正式生成分别计费。</small><p class=hint id=note>标准档按输入和输出秒数合计收费。云端视频链接可能过期，请及时保存。原始素材按任务保留，点击生成即上传并付费。</p>
 <details id=resume><summary>凭任务编号恢复进度</summary><input id=task placeholder="任务编号"><button id=import>导入旧任务</button> <button id=check>查询并合成</button><br><small>导入只需编号。合成原声需重新选择相同原片。</small></details>
-<p id=feedback role=status></p></template><p id=status role=status></p><section id=progressArea style="padding:0"><h2>任务进度</h2><p id=basis class=hint></p><div id=meters></div></section><dialog id=compare><div class=row><b>前后对比</b><button class=right id=toggleView>切换画面</button><button id=full>全屏</button><button id=closeCompare>关闭</button></div>
+<p id=feedback role=status></p></template><dialog id=compare><div class=row><b>前后对比</b><button class=right id=toggleView>切换画面</button><button id=full>全屏</button><button id=closeCompare>关闭</button></div>
 <div class=pair><figure>原片<video muted playsinline preload=auto></video></figure><figure>成片<video playsinline preload=auto></video></figure></div>
 <input id=seek type=range aria-label="同步进度" min=0 max=1000 value=0><div class=row><button id=togglePlay>同步播放</button><small id=position></small><button id=pickSource class=right>重选原片</button><input hidden id=compareFile type=file accept="video/*"></div><small id=compareStatus></small></dialog>
 <dialog id=done aria-labelledby=previewName><div class=row><strong id=previewName></strong><button class=right id=exitPreview>关闭 ×</button></div><button id=previewCompare hidden>前后对比</button><video playsinline controls id=result></video><a id=save download="人物替换.mp4">下载 MP4 ↓</a> <button id=share hidden>分享 / 存储视频</button></dialog>
-<details id=pendingBox hidden><summary id=pendingTitle></summary><div id=pendingList></div></details><main><section><div class=row><h1>我的视频</h1><small id=iosHint hidden>在分享菜单中选择「存储视频」</small><button id=refresh>↻ 刷新历史</button><b id=sum></b><a id=records class=right href="https://apimodels.app/zh/console/records" target=_blank rel=noopener>平台记录 ↗</a></div><div id=list></div><div class=pages><button id=prev>上一页</button><span id=num></span><button id=next>下一页</button></div><small id=fx></small> <a class=flat href="https://www.exchangerate-api.com" target=_blank rel=noopener>ExchangeRate-API</a></section></main><dialog id=dlg><h2>设置 API 密钥</h2>建议使用单独设置限额的密钥，仅在本机浏览器保存。密钥仅发往对应供应商。请勿使用公用设备。<input type=password autocomplete=off id=secret placeholder="sk_…"><div class=row><a href="https://apimodels.app/zh/console/api-keys" target=_blank rel=noopener>获取密钥 ↗</a><button id=remove hidden>删除本机密钥</button><button class=right id=cancel>取消</button><button id=ok>保存</button></div><small id=warning></small></dialog>
-<dialog id=pairdlg><div class=row><strong>本机设置</strong><button id=closePrefs class=right>关闭 ×</button></div>
-<div class="row prefLine"><label for=pref0>任务 01 · 默认提示词</label><small class=right id=len0></small></div>
-<textarea class=localWords id=pref0 maxlength=8000 autocomplete=off autocorrect=off spellcheck=false placeholder="在这里粘贴任务 01 的默认提示词"></textarea>
-<div class="row prefLine"><label for=pref1>任务 02 · 默认提示词</label><small class=right id=len1></small></div>
-<textarea class=localWords id=pref1 maxlength=8000 autocomplete=off autocorrect=off spellcheck=false placeholder="在这里粘贴任务 02 的默认提示词"></textarea>
-<div class="row prefLine"><label for=pref2>任务 03 · 默认提示词</label><small class=right id=len2></small></div>
-<textarea class=localWords id=pref2 maxlength=8000 autocomplete=off autocorrect=off spellcheck=false placeholder="在这里粘贴任务 03 的默认提示词"></textarea>
-<div class="row prefActions"><button id=undoPref>撤销修改</button><button class=right id=savePref>保存默认提示词</button></div>
-<p id=prefMsg role=status></p><hr><button id=setPhoto>设置默认照片</button> <input hidden type=file accept="image/*" id=localPhoto>
-<button id=forgetPhoto>清除默认照片</button><p id=photoState></p>
-<small>仅保存在此设备。更换默认照片后，已有任务的素材不变。清除浏览器数据会丢失本机历史，请及时保存成片。</small></dialog>
+<details id=pendingBox hidden><summary id=pendingTitle></summary><div id=pendingList></div></details><main id=videos><section><div class=row><h1>我的素材</h1><select id=filter aria-label="按场景筛选"></select><input id=search placeholder="搜索场景或文件名" type=search><small id=iosHint hidden>在分享菜单中选择「存储视频」</small><button id=newResults class=primary hidden>查看新成片 ↑</button><button id=refresh>↻ 刷新历史</button><b id=sum></b><a id=records class=right href="https://apimodels.app/zh/console/records" target=_blank rel=noopener>平台记录 ↗</a></div><div id=list></div><div class=pages><button id=prev>上一页</button><span id=num></span><button id=next>下一页</button></div><small id=fx></small> <a class=flat href="https://www.exchangerate-api.com" target=_blank rel=noopener>ExchangeRate-API</a></section></main></div></div><dialog id=dlg><h2>设置 API 密钥</h2>建议使用单独设置限额的密钥，仅在本机浏览器保存。密钥仅发往对应供应商。请勿使用公用设备。<input type=password autocomplete=off id=secret placeholder="sk_…"><div class=row><a href="https://apimodels.app/zh/console/api-keys" target=_blank rel=noopener>获取密钥 ↗</a><button id=remove hidden>删除本机密钥</button><button class=right id=cancel>取消</button><button id=ok>保存</button></div><small id=warning></small></dialog>
 <dialog id=galleryHelp aria-labelledby=galleryTitle>
 <div class=row><strong id=galleryTitle>保存到照片</strong><button id=galleryClose class=right>关闭 ×</button></div>
 <p>首次使用请在这台 iPad 上添加一次 <b>Frame Photos</b>，保留原名称。下载后在「文件」中打开它，选择「添加快捷指令」。</p>
@@ -143,8 +380,8 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 <div class=row><strong>延长生成</strong><button class=right id=cancelMore>取消</button></div>
 <p id=moreName></p><label>续拍时长 <select id=moreTime></select></label>
 <p id=moreCost style="color:#75eee0"></p>
-<div class=row><label for=moreWords>续拍提示词</label><button class=right id=moreReset>恢复默认</button></div>
-<textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="填写续拍要求"></textarea>
+<div class=row><label for=moreWords>续拍提示词</label><button class=right id=moreReset>清空</button></div>
+<div class=chips id=morePresets></div><textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="选择预设或填写续拍提示词"></textarea>
 <small id=joinHint>只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。</small>
 <button id=moreSubmit class=promote>开始续拍</button></dialog>
-<script src="studio.js?v=20261222a" defer></script></html>
+<script src="studio.js?v=20261222v2" defer></script></html>

@@ -201,8 +201,8 @@ modelBox.value=preferredRoute.model
 describeModel()
 modelBox.onchange=()=>{describeModel();rememberModel()}
 
-function syncQuality(box){
- const options=editing()?qualities:Object.keys(spec(current()).prices)
+function syncQuality(box,r=current()){
+ const options=editing(r)?qualities:Object.keys(spec(r).prices)
  const previous=box.value
  if([...box.options].map(o=>o.value).join()!==options.join()){
   box.replaceChildren(...options.map(q=>new Option(q,q)))
@@ -282,65 +282,6 @@ async function jpeg(file){
  }catch{throw Error('无法读取照片，请换用 10 MB 内的 JPG 或 PNG。')}
  finally{URL.revokeObjectURL(url)}
 }
-function configure(){
- const status=()=>{
-  $('photoState').textContent=hasPhoto?'已设置本机默认照片':'未设置默认照片'
-  $('moreWords').defaultValue=defaults.more
- }
- status()
- const dlg=$('pairdlg'),notice=$('prefMsg')
- const inputs=[0,1,2].map(i=>$('pref'+i))
- let saving=false
- const changed=()=>inputs.map((el,i)=>i).filter(i=>inputs[i].value!==defaults.tasks[i].replace(/\r\n?/g,'\n'))
- function refresh(){
-  inputs.forEach((el,i)=>{$('len'+i).textContent=el.value.length+' / 8000';el.readOnly=saving})
-  $('savePref').disabled=$('undoPref').disabled=saving||!changed().length
-  notice.textContent=changed().length?'修改后请点击保存。':'仅保存在当前浏览器，保存时只更新改动过的任务。'
- }
- function reset(){
-  inputs.forEach((el,i)=>{el.value=defaults.tasks[i];el.scrollTop=0})
-  refresh()
- }
- inputs.forEach(el=>el.oninput=refresh)
- $('pairing').onclick=()=>{reset();dlg.showModal();dlg.scrollTop=0}
- $('undoPref').onclick=reset
- function canClose(){return !saving&&(!changed().length||confirm('还有未保存的默认提示词，放弃修改吗？'))}
- $('closePrefs').onclick=()=>{if(canClose())dlg.close()}
- dlg.oncancel=e=>{if(!canClose())e.preventDefault()}
- $('savePref').onclick=async()=>{
-  const ids=changed()
-  if(!ids.length||saving)return
-  const cleared=ids.filter(i=>!inputs[i].value.trim())
-  if(cleared.length&&!confirm('清除任务 '+cleared.map(i=>'0'+(i+1)).join('、')+' 的默认提示词？'))return
-  saving=true;refresh()
-  let result
-  try{
-   const next=await get('defaults')||emptyDefaults()
-   for(const i of ids)next.tasks[i]=cleared.includes(i)?'':inputs[i].value
-   await put('defaults',next)
-   let kept=false
-   for(const i of ids){
-    const el=$('s'+i+'words'),unchanged=el.value===el.defaultValue
-    inputs[i].value=defaults.tasks[i]=el.defaultValue=next.tasks[i]
-    if(unchanged)el.value=el.defaultValue
-    else if(el.value!==el.defaultValue)kept=true
-    el.oninput()
-   }
-   result='任务 '+ids.map(i=>'0'+(i+1)).join('、')+' 的默认提示词已保存。'+(kept?'已保留生成页草稿，点「恢复默认」可应用新词。':'')
-  }catch{result='保存失败，请检查浏览器存储空间后重试。'}
-  finally{saving=false;refresh();notice.textContent=result}
- }
- $('setPhoto').onclick=()=>$('localPhoto').click()
- async function photo(f){
-  await put('photo',f);hasPhoto=!!f;status()
-  await Promise.all(panels.map(p=>p.resetPhoto()))
- }
- $('localPhoto').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f)return
-  try{await photo(await jpeg(f))}catch(e){$('photoState').textContent=e.message}
- }
- $('forgetPhoto').onclick=()=>photo()
-}
 function inspect(file){
  return new Promise((resolve,reject)=>{
   const v=document.createElement('video'),url=URL.createObjectURL(file)
@@ -356,7 +297,7 @@ function inspect(file){
 let mediaQueue=Promise.resolve(),runtime
 async function components(){
  const load=async n=>{const r=await fetch('./'+n,{credentials:'omit',redirect:'error'});if(!r.ok)throw Error('请重新载入视频组件');return r}
- const [a,b]=await Promise.all([load('engine.js?v=20261222a'),fetch('https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm',{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',integrity:'sha256-n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c='})])
+ const [a,b]=await Promise.all([load('engine.js?v=20261222v2'),fetch('https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm',{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',integrity:'sha256-n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c='})])
  if(!b.ok)throw Error('视频组件下载失败，请检查网络。')
  const wasm=new Uint8Array(await b.arrayBuffer())
  if(btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',wasm))))!=='n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c=')throw Error('视频组件完整性检查失败，已停止处理。')
@@ -582,52 +523,59 @@ async function stage(j,state,detail=''){
  await update(j,{state,detail})
  sync()
 }
-function free(slot){
- const taken=jobs.filter(j=>!j.end).map(j=>j.slot)
- const result=[slot,0,1,2].find(i=>!taken.includes(i))
- if(result==null)throw Error('三个任务均在执行，请稍候')
- return result
-}
-async function createJob(fields,source){
- if(!key)throw Error('请先设置 API 密钥')
- const j={...current(),id:uid(),task:'',created:now(),state:'等待中',start:now(),end:null,cached:!!source,...fields}
- j.slot=free(j.slot)
- if(!j.task&&happy(routeOf(j))){j.unit=unitPrice(routeOf(j),j.quality);j.headline=!!rates(spec(routeOf(j))).default}
- if(!j.task)j.estimate=estimate(j.inputSeconds,j.seconds,j.quality,routeOf(j))
+async function createJob(fields,source,batch=null){
+ const r=routeOf(fields)
+ if(!keys[r.provider])throw Error('请先设置原供应商 API 密钥')
+ const j={id:uid(),task:'',created:now(),state:'等待中',start:null,end:null,waiting:true,cached:!!source,...fields}
+ if(!j.task&&happy(r)){j.unit=unitPrice(r,j.quality);j.headline=!!rates(spec(r)).default}
+ if(!j.task)j.estimate=estimate(j.inputSeconds,j.seconds,j.quality,r)
+ const packed=source&&await packSource(source)
+ await atomic((w,rows,s)=>{
+  reserveCard(w,rows,j,batch)
+  if(j.task&&rows.some(x=>x.task===j.task&&sameRoute(routeOf(x),r)))throw Error('已有该任务，请查看历史。')
+  s.put(j,'job:'+j.id);if(packed)s.put(packed,'src:'+j.id)
+ })
  jobs.unshift(j)
- try{if(source)source=await packSource(source);await transaction(s=>{s.put(j,'job:'+j.id);if(source)s.put(source,'src:'+j.id)},true)}
- catch(e){jobs.splice(jobs.indexOf(j),1);throw e}
- launch(j)
+ drain()
  return j
 }
-async function enqueue(f){
+async function enqueue(f,r){
  const slot=+f.get('slot'),task=f.get('task'),clip=f.get('clip'),trial=!!f.get('trial')
  const d=+f.get('seconds'),inp=+f.get('inputSeconds'),out=+f.get('outputSeconds'),quality=f.get('quality')||'480P'
  if(task){
-  if(!validTask(task,current()))throw Error('编号格式错误')
-  const old=jobs.find(x=>x.task===task&&sameRoute(routeOf(x),current()))
+  if(!validTask(task,r))throw Error('编号格式错误')
+  const old=jobs.find(x=>x.task===task&&sameRoute(routeOf(x),r))
   if(old){
    if(!old.end||old.state==='已完成')throw Error('任务已存在，请在进度或历史中查看。')
    if(old.state==='生成失败')throw Error('请从待处理列表确认是否重新付费。')
-   requireCurrent(old)
    if(clip&&!old.cached){await put('src:'+old.id,{clip});old.cached=true}
    return retryJob(old,slot,false)
   }
-  return createJob({slot,task,name:'历史任务',seconds:d,quality:current().provider==='gengen'?quality:'',inputSeconds:d},clip?{clip}:null)
+  return createJob({...r,slot,task,name:'历史任务',seconds:d,quality:r.provider==='gengen'?quality:'',inputSeconds:d},clip?{clip}:null)
  }
  const files={clip,images:f.getAll('photo'),prompt:f.get('prompt'),ratio:f.get('ratio')}
+ if(happy(r)){
+  const editType=f.get('editType')
+  Object.assign(files,{extra:f.getAll('extra'),link:f.get('link'),audios:f.getAll('audio')})
+  return createJob({...r,slot,name:editType+' · '+(clip?.name||'参考素材'),quality,seconds:out,inputSeconds:inp,sourceSeconds:d,audioMode:f.get('audioMode'),editType},files,f.get('batchRevision'))
+ }
  if(!clip||!files.images.length||inp<2||inp>15||inp>d+.001||out<2||inp+Math.round(out)>30.001)throw Error('请检查输入、输出时长及素材')
- return createJob({slot,name:clip.name,trial,seconds:trial?2:out,inputSeconds:trial?2:inp,sourceSeconds:d,quality,
-   fullInput:inp,fullSeconds:out,fullEstimate:estimate(inp,out,quality)},files)
+ return createJob({...r,slot,name:clip.name,trial,seconds:trial?2:out,inputSeconds:trial?2:inp,sourceSeconds:d,quality,
+   fullInput:inp,fullSeconds:out,fullEstimate:estimate(inp,out,quality,r)},files,f.get('batchRevision'))
 }
 async function retryJob(j,slot,confirmed){
- if(!j||!j.end||j.state==='已完成')throw Error('请检查密钥及任务状态')
- if(!j.task||!await get('raw:'+j.id)){requireCurrent(j);if(!key)throw Error('请先设置 API 密钥')}
+ if(!j?.end||['已完成','已取消'].includes(j.state))throw Error('请检查任务状态。')
+ if((!j.task||!await get('raw:'+j.id))&&!keys[routeOf(j).provider])throw Error('请设置原供应商密钥')
  if((j.uncertain||j.state==='生成失败')&&!confirmed)throw Error('请核对平台记录后再试')
- j.slot=free(slot)
- if(j.state==='生成失败'){j.task='';delete j.cost;delete j.cloudStart}
- await update(j,{state:'等待中',end:null,start:now(),error:'',uncertain:false})
- launch(j)
+ const next={...j,slot,state:'等待中',waiting:true,end:null,start:null,error:'',uncertain:false}
+ if(j.state==='生成失败'){next.task='';delete next.cost;delete next.cloudStart}
+ await atomic((w,rows,s)=>{
+  const stored=rows.find(x=>x.id===j.id)
+  if(!stored||stored.end!==j.end||stored.state!==j.state)throw Error('任务状态已变化，请刷新。')
+  reserveCard(w,rows,next,null)
+  s.put(next,'job:'+j.id)
+ })
+ Object.assign(j,next);drain()
 }
 function validMedia(value,provider='gengen'){
  try{
@@ -699,7 +647,7 @@ async function saveLocal(j,file,mix){
 async function manualFile(id,file){
  const j=find(id);if(!j?.manual||!j.task||!j.end||j.state==='生成失败')throw Error('任务状态已改变')
  await inspect(file);await put('raw:'+id,file)
- await retryJob(j,j.slot,false)
+ await retryJob(j,destination(j),false)
 }
 async function settle(j){
  const r=routeOf(j);if(!adapter(r).records)return
@@ -813,7 +761,61 @@ async function executeJob(j){
  await transaction(s=>{s.put(bytes,'out:'+j.id);s.delete('raw:'+j.id);s.put(done,'job:'+j.id)},true)
  Object.assign(j,done)
 }
-const live=new Set()
+// Claim one queue position atomically. A task lock prevents a second tab from
+// resuming an active upload. Only a platform ID can resume a submitted job.
+const live=new Set(),checking=new Set()
+async function claim(id,recover){
+ const j=await atomic((w,rows,s)=>{
+  const row=rows.find(x=>x.id===id)
+  if(!row||row.end||!keys[routeOf(row).provider])return
+  if(row.waiting){
+   const first=rows.filter(x=>!x.end&&x.waiting&&keys[routeOf(x).provider]).sort((a,b)=>a.created-b.created)[0]
+   if(first?.id!==id||rows.filter(x=>!x.end&&!x.waiting).length>=w.limit)return
+   row.waiting=false;row.start=now()
+  }else{
+   if(!recover)return
+   if(!row.task){
+    row.end=now();row.uncertain=row.state==='提交生成';row.state='服务中断'
+    row.error='页面关闭前任务中断，请核对平台记录后恢复。'
+    s.put(row,'job:'+id);return
+   }
+  }
+  s.put(row,'job:'+id)
+  return row
+ })
+ if(!j)return
+ const task=find(id)||j
+ Object.assign(task,j)
+ await launch(task)
+}
+function drain(recover=false){
+ const candidates=jobs.filter(j=>!j.end&&(j.waiting||recover)).sort((a,b)=>a.created-b.created)
+ for(const j of candidates){
+  if(live.has(j.id)||checking.has(j.id))continue
+  checking.add(j.id)
+  const work=navigator.locks?navigator.locks.request('frame-job-'+j.id,{ifAvailable:true},lock=>lock&&claim(j.id,recover)):
+   claim(j.id,false)
+  work.catch(e=>msg('任务队列异常 · '+e.message)).finally(()=>checking.delete(j.id))
+ }
+}
+async function readJobs(){
+ const rows=await transaction(s=>s.getAll(jobRange))
+ const list=rows.sort((a,b)=>b.created-a.created).map(row=>{
+  const old=find(row.id)
+  if(!old)return row
+  if(!live.has(row.id)&&!converting.has(row.id))Object.assign(old,row)
+  return old
+ })
+ jobs.splice(0,jobs.length,...list)
+}
+async function cancelQueued(id){
+ await atomic((w,rows,s)=>{
+  const j=rows.find(x=>x.id===id)
+  if(!j?.waiting||j.end)throw Error('任务已开始，无法取消排队')
+  Object.assign(j,{end:now(),state:'已取消',waiting:false,error:'已取消排队，未提交。'})
+  s.put(j,'job:'+id)
+ })
+}
 async function launch(j){
  if(live.has(j.id))return
  live.add(j.id)
@@ -822,24 +824,24 @@ async function launch(j){
   const uncertain=j.state==='提交生成'&&!j.task&&!e.rejected
   const state=uncertain?'提交结果未知':/审核拒绝/.test(e.message)?'审核拒绝':({'上传素材':'上传失败','提交生成':'提交失败','下载成片':j.manual?'云端已完成 · 待导入':'下载失败','合成原声':'合成失败','云端生成':'查询中断'}[j.state]||'准备失败')
   await update(j,{state,end:now(),uncertain,error:String(e.message)+(uncertain?' · 请先核对平台记录，避免重复付费。':'')})
- }finally{live.delete(j.id);if(j.task)settle(j);sync()}
+ }finally{live.delete(j.id);if(j.task)settle(j);sync();drain()}
 }
 async function resume(){
- for(const j of jobs){
-  if(j.end){if(j.task&&j.cost==null&&j.end>now()-86400)settle(j);continue}
-  if(j.task&&keys[routeOf(j).provider])launch(j)
-  else await update(j,{end:now(),uncertain:j.state==='提交生成',state:'服务中断',error:'页面关闭前任务中断，请核对平台记录后恢复。'})
- }
- sync()
+ for(const j of jobs)if(j.end&&j.task&&j.cost==null&&j.end>now()-86400)settle(j)
+ drain(true)
  fetch('https://open.er-api.com/v6/latest/USD',{credentials:'omit',referrerPolicy:'no-referrer'}).then(r=>r.json()).then(r=>{
   if(r.rates?.CNY>0){fx={rate:r.rates.CNY,date:new Date(r.time_last_update_unix*1000).toLocaleDateString()};return put('fx',fx)}
  }).catch(()=>{})
 }
-async function api(route,body){
+async function api(route,body,r=current()){
+ if(route==='workspace')return editWorkspace(body&&JSON.parse(body))
+ if(route==='ready')return {ready:!!keys[r.provider]}
+ if(route==='unqueue')return cancelQueued(body)
  if(route==='balance'){if(!key)throw Error('请设置密钥');return adapter(current()).balance()}
  if(route==='history'){
-  const done=jobs.filter(j=>j.state==='已完成').sort((a,b)=>b.end-a.end)
-  if(firstId&&done[0]?.id!==firstId&&done.some(j=>j.id===firstId))page=1
+  await readJobs()
+  const done=jobs.filter(j=>j.state==='已完成'&&matches(j)).sort((a,b)=>b.end-a.end)
+  if(!videoPage&&firstId&&done[0]?.id!==firstId&&done.some(j=>j.id===firstId))page=1
   const n=Math.min(page,Math.ceil(done.length/10)||1)
   const visible=done.slice((n-1)*10,n*10)
   for(const [id,url] of urls)if(id!==playing&&!visible.some(j=>j.id===id)){URL.revokeObjectURL(url);urls.delete(id)}
@@ -852,10 +854,9 @@ async function api(route,body){
   await transaction(s=>{for(const pre of ['job:','src:','raw:','out:'])s.delete(pre+body)},true)
   jobs.splice(jobs.indexOf(j),1);return
  }
- if(!key)throw Error('请先设置 API 密钥')
  const obj=JSON.parse(body),parent=find(obj.id)
  if(!parent)throw Error('本机没有找到该任务')
- requireCurrent(parent)
+ if(!keys[routeOf(parent).provider])throw Error('请先设置原供应商密钥')
  if(route==='retry')return retryJob(parent,obj.slot,obj.confirmed)
  if(route==='promote'){
   const source=await get('src:'+obj.id)
@@ -864,7 +865,7 @@ async function api(route,body){
  }
  if(route==='continue'){
   if(happy(routeOf(parent)))throw Error('此模型不支持续拍')
-  const clip=await get('out:'+obj.id),prompt=obj.prompt.trim()||defaults.more
+  const clip=await get('out:'+obj.id),prompt=obj.prompt.trim()
   if(!prompt)throw Error('请输入续拍提示词。')
   if(!clip||jobs.some(x=>!x.end&&x.continuedFrom===obj.id))throw Error('成片不可用或正在续拍')
   return createJob({...routeOf(parent),slot:obj.slot,continuedFrom:obj.id,quality:parent.quality||'480P',seconds:obj.duration,inputSeconds:2,totalSeconds:+((parent.totalSeconds||parent.seconds)+obj.duration).toFixed(3),name:'续拍 · '+parent.name.replace(/^续拍 · /,'')},{clip,prompt,ratio:'adaptive',images:[]})
@@ -887,8 +888,8 @@ function happyBody(r,p){
  return {...body,duration:p.duration,aspect_ratio:p.ratio}
 }
 const priceChecks=new Map()
-async function refreshPrices(){
- const r=current(),m=spec(r)
+async function refreshPrices(r=current()){
+ const m=spec(r)
  if(!keys.siray||r.provider!=='siray'||Date.now()<(priceChecks.get(r.model)||0))return
  priceChecks.set(r.model,Date.now()+300000)
  try{
@@ -907,179 +908,6 @@ async function refreshPrices(){
    if(sameRoute(current(),r))describeModel()
   }
  }catch{} // Local schedule remains available offline.
-}
-const instructions={
- '人物替换':'将视频1中的主要人物替换为图1中的人物。严格参考图1人物的面部特征、五官比例、脸型、发型及身份特征，保持人物身份一致性。人物与环境自然融合，保持真实皮肤质感，避免面部闪烁、身份漂移、五官变形、肢体异常及不自然的边缘。除指定人物之外，其他内容尽可能保持不变。',
- '服装替换':'将视频1中主要人物的服装替换为图1中的服装。准确还原服装的颜色、材质、款式和纹理。保持人物原有面部特征、身份、发型、身体比例。服装随人物动作自然运动，符合真实布料物理规律。',
- '背景替换':'将视频1中的背景替换为图1中的场景。保持原始人物的身份与外貌，根据新环境自然调整人物光照和地面阴影，确保人物与背景真实融合。',
- '商品替换':'将视频1中的指定商品替换为图1中的商品。尽可能准确保持参考商品的外观、包装、颜色、比例、品牌标识及文字特征。保持手部接触关系、商品运动轨迹、光影及透视关系。其他场景和人物内容保持不变。',
- '物体移除':'移除视频1中指定的物体。根据周围环境自然补全被遮挡的背景，保持背景纹理、光照、阴影及透视关系一致。保持其他物体不变。',
- '自由编辑':'','全能参考':''
-}
-const keeps=[
- ['原始动作','身体动作、姿态、运动轨迹及动作节奏'],
- ['人物表情','表情变化和视线方向'],
- ['原始服装','原始服装'],['背景场景','场景与背景'],
- ['镜头运镜','构图、镜头运动、景深与时间节奏'],
- ['光照及阴影','光照及阴影'],['其他人物','其他人物']
-]
-const personalized=await get('happyDefaults')||{}
-function happyPanel($,slot,msg){
- const kind=$('kind'),words=$('instruction'),sound=$('sound'),duration=$('duration')
- const images=[],drafts=new Map()
- let videos=[],seconds=[],busy=0,revision=0,mode='',type='',auto=''
- for(const name of Object.keys(instructions).slice(0,6))kind.add(new Option(name,name))
- for(let i=2;i<=15;i++)duration.add(new Option('输出 '+i+' 秒',i))
- duration.value='5'
- const checks=keeps.map(([label])=>{
-  const box=node($('keep'),'label',''),check=node(box,'input','')
-  check.type='checkbox';box.append('保留'+label);check.onchange=append
-  return check
- })
- function append(){
-  const list=checks.flatMap((c,i)=>!c.parentElement.hidden&&c.checked?[keeps[i][1]]:[])
-  return $('appendix').textContent=mode==='edit'&&list.length?'保持原视频的'+list.join('、')+'不变。':''
- }
- function template(){
-  let value=personalized[type]??instructions[type]
-  if(!images.length)value=value.replaceAll('图1中的服装','所描述的新服装').replaceAll('图1中的场景','所描述的新场景').replaceAll('图1中的人物','目标人物').replaceAll('图1人物','目标人物')
-  return value.replace(/图(\d+)/g,(s,n)=>+n>images.length?'参考素材':s)
- }
- function restore(){words.value=auto=template()}
- function change(){
-  if(type)drafts.set(type,{text:words.value,auto,checks:checks.map(c=>c.checked)})
-  type=mode==='edit'?kind.value:'全能参考'
-  const draft=drafts.get(type)
-  restore()
-  if(draft&&draft.text!==draft.auto)words.value=draft.text
-  checks.forEach((c,i)=>{
-   c.parentElement.hidden=type==='服装替换'&&i===2||type==='背景替换'&&[3,5].includes(i)
-   c.checked=!c.parentElement.hidden&&(draft?.checks[i]??(type!=='自由编辑'&&type!=='全能参考'))
-  })
-  $('need').textContent=required()?'需目标参考图':type==='全能参考'?'至少一种参考素材':'可仅用文字描述修改内容'
-  append();msg('')
- }
- function required(){return ['人物替换','商品替换'].includes(type)}
- kind.onchange=change
- $('restoreHW').onclick=restore
- $('saveHW').onclick=async()=>{
-  const next={...personalized,[type]:words.value}
-  try{await put('happyDefaults',next);Object.assign(personalized,next);auto=words.value;msg(type+'默认指令已保存在本机。')}
-  catch(e){msg(e.message)}
- }
- function paint(){
-  $('refList').replaceChildren()
-  images.forEach(({url},i)=>{
-   const b=node($('refList'),'button','');b.className='thumb'
-   node(b,'img','').src=url;node(b,'span','图'+(i+1)+' ×')
-   b.onclick=()=>{URL.revokeObjectURL(url);images.splice(i,1);paint()}
-  })
-  if(words.value===auto)restore()
- }
- $('refs').onchange=async e=>{
-  const files=[...e.target.files];e.target.value=''
-  if($('refs').dataset.loading||files.length+images.length>7)return msg('请等待素材处理完成，最多 7 张图片。')
-  $('refs').dataset.loading='1';busy++;msg('')
-  try{
-   for(let f of files){
-    if(f.size>1e7||!f.size)throw Error('请选择 10 MB 内的图片')
-    if(/hei[cf]/i.test(f.type+f.name))f=await jpeg(f)
-    if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>1e7)throw Error('请使用 JPG、PNG 或 WebP 图片')
-    const im=new Image();im.src=URL.createObjectURL(f)
-    try{await im.decode()}catch{URL.revokeObjectURL(im.src);throw Error('图片无法解码')}
-    images.push({url:im.src,file:f});paint()
-   }
-  }catch(e){msg(e.message)}finally{busy--;delete $('refs').dataset.loading}
- }
- function clearVideo(){
-  revision++;videos=[];seconds=[]
-  const v=$('sample')
-  if(v.src)URL.revokeObjectURL(v.src)
-  v.removeAttribute('src');v.hidden=true;$('sourceInfo').textContent=''
- }
- $('clearAssets').onclick=()=>{clearVideo();$('original').value=$('tracks').value=$('sourceLink').value='';update()}
- $('original').onchange=async e=>{
-  const files=[...e.target.files];if(videos.length)$('sourceLink').value='';clearVideo()
-  const token=revision
-  busy++;msg('')
-  try{
-   if(files.length>(mode==='edit'?1:10))throw Error('视频数量超限')
-   const lengths=[]
-   for(const f of files){
-    if(!['video/mp4','video/quicktime'].includes(f.type)||!f.size||f.size>1e8)throw Error('仅支持 100 MB 以内的 MP4 或 MOV')
-    lengths.push((await inspect(f)).d)
-   }
-   if(token!==revision||!files.length)return
-   videos=files;seconds=lengths
-   $('sourceInfo').textContent=lengths.map((d,i)=>'视频'+(i+1)+' · '+d.toFixed(2)+' 秒').join(' / ')
-   $('sample').src=URL.createObjectURL(videos[0]);$('sample').hidden=false
-  }catch(e){if(token===revision){$('original').value='';msg(e.message)}}
-  finally{busy--;update()}
- }
- function values(){
-  const input=seconds.reduce((a,b)=>a+b,0)
-  return [input,mode==='edit'?input:+duration.value]
- }
- function update(){
-  if(!mode||slot!==selected)return
-  const [i,o]=values(),q=$('quality').value,cost=estimate(i,o,q)
-  $('time').textContent=mode==='edit'?'时长与画幅自动适配':'输入 '+ +i.toFixed(3)+' 秒'
-  const sample=!!rates(spec(current())).default
-  $('price').textContent=o?(sample?'默认价示例 ':'预计 ')+'$'+ +cost.toFixed(4)+' · '+money(cost):'预计 ¥ —'
-  $('note').textContent=(mode==='edit'?'按输出与原片等长估算。':'按全部视频输入与输出合计估算。')+(sample?'当前分辨率未单独报价，实际费用可能更高。':'')+'实扣以平台账单为准。'
-  $('hwHint').textContent=sound.value==='ai'?'使用平台生成的音轨。':'本机尝试自动处理。若浏览器限制下载，请从历史记录导入云端成片。'
- }
- duration.onchange=sound.onchange=update
- function show(){
-  const next=happy()||'',edit=next==='edit'
-  if(next===mode){update();return}
-  mode=next
-  $('hw').hidden=!mode
-  for(const id of ['legacy','timing','trial','trialHint'])$(id).hidden=!!mode
-  $('ratio').hidden=edit
-  $('go').textContent=edit?'开始编辑 ↑':mode?'全能参考生成 ↑':'正式生成 ↑'
-  if(!mode){$('sample').pause();return}
-  if(!edit)$('sourceLink').value=''
-  if(edit&&videos.length>1){clearVideo();$('original').value=''}
-  $('original').multiple=!edit
-  $('kind').hidden=$('preserve').hidden=$('linkBlock').hidden=!edit
-  duration.hidden=edit
-  $('mode').textContent=edit?'AI 视频编辑':'全能参考'
-  $('sourceLabel').textContent=edit?'原始视频 · 必选':'参考视频 · 最多 10 条'
-  $('promptLabel').textContent=edit?'编辑指令':'生成指令'
-  sound.value=edit?'original':'ai'
-  change();update()
- }
- function submit(task,lookup){
-  const r=current(),edit=editing(r),quality=$('quality').value
-  const [inputSeconds,output]=values(),clip=videos[0]
-  if(busy)throw Error('请等待素材读取完成')
-  if(task){
-   const f=new FormData()
-   f.set('slot',slot);f.set('task',task)
-   if(!lookup){if(!clip)throw Error('请添加原片');f.set('clip',clip);f.set('seconds',seconds[0])}
-   return enqueue(f)
-  }
-  if(edit&&videos.length!==1)throw Error('请选择一条原始视频')
-  if(required()&&!images.length)throw Error('请添加目标参考图')
-  const audios=[...$('tracks').files]
-  if(!clip&&!images.length&&!audios.length)throw Error('请添加参考素材')
-  if(!clip&&sound.value==='original')throw Error('保留原声需要第一条参考视频')
-  if(audios.length&&sound.value!=='ai')throw Error('使用参考音频时请选择 AI 生成音频')
-  if(audios.length>10||audios.some(a=>!/^audio\/(mpeg|x-wav|wav|mp4|x-m4a)$/.test(a.type)||!a.size||a.size>1e7))throw Error('最多 10 段音频，单段 MP3、WAV 或 M4A 不超过 10 MB')
-  if([...videos,...audios,...images.map(x=>x.file)].reduce((a,f)=>a+f.size,0)>1e8)throw Error('本机素材合计请控制在 100 MB 内')
-  const text=words.value.trim()
-  if(!text)throw Error('请填写具体指令')
-  if([...text.matchAll(/图(\d+)/g)].some(m=>+m[1]>images.length))throw Error('指令中引用的图片不存在，请核对编号')
-  if((['服装替换','背景替换'].includes(type)&&!images.length||type==='物体移除')&&text===instructions[type].replace('图1中的服装','所描述的新服装').replace('图1中的场景','所描述的新场景'))throw Error('请在指令中补充要移除的物体或替换后的具体内容')
-  const link=edit?$('sourceLink').value.trim():''
-  if(link&&!validMedia(link))throw Error('请填写有效的 HTTPS 直链')
-  if(link&&!confirm('本次将使用填写的 HTTPS 链接作为编辑对象。本机原片仅用于计时、合成与对比。确认内容一致并付费编辑？'))throw Error('已取消提交。')
-  const prompt=[text,append()].filter(Boolean).join('\n')
-  const fields={...r,slot,name:type+' · '+(clip?.name||'参考素材'),quality,seconds:output,inputSeconds,sourceSeconds:seconds[0]||0,audioMode:sound.value,editType:type}
-  return createJob(fields,{clip,extra:videos.slice(1),link,images:images.map(x=>x.file),audios,prompt,ratio:edit?'adaptive':$('ratio').value})
- }
- return {show,submit}
 }
 function compareJob(j){
  const box=$('compare'),[a,b]=box.querySelectorAll('video'),pair=box.querySelector('.pair')
@@ -1147,6 +975,96 @@ function compareJob(j){
  get('src:'+j.id).then(s=>{if(!loadId)original(s?.clip)}).catch(()=>{if(!loadId)original()})
 }
 
+// Workspace and job admission share one IndexedDB transaction across tabs.
+const jobRange=IDBKeyRange.bound('job:','job:~')
+function libraryDefaults(){
+ const w={limit:3,revision:0,serial:3,nextSlot:109,presets:[],scenes:[1,2,3].map((id,i)=>({
+  id,name:'',kind:'person',person:[100+i*3,101+i*3,102+i*3],edit:[]
+ }))}
+ const preset=(name,text,category='person')=>{
+  if(text?.trim())w.presets.push({uid:uid(),name,text,category})
+ }
+ defaults.tasks?.forEach((text,i)=>preset('原任务 0'+(i+1),text))
+ preset('续拍',defaults.more)
+ for(const [k,v] of Object.entries(previousEdits))preset(k+' · 原预设',v,k==='人物替换'?'person':'edit')
+ w.presets.push(...keepPresets)
+ return w
+}
+const previousEdits=await get('happyDefaults')||{}
+const keepPresets=[{"uid": "keep-0", "name": "保留原始动作", "category": "edit", "text": "保持原视频的身体动作、姿态、运动轨迹及动作节奏不变。"}, {"uid": "keep-1", "name": "保留人物表情", "category": "edit", "text": "保持原视频的表情变化和视线方向不变。"}, {"uid": "keep-2", "name": "保留原始服装", "category": "edit", "text": "保持原视频的原始服装不变。"}, {"uid": "keep-3", "name": "保留背景场景", "category": "edit", "text": "保持原视频的场景与背景不变。"}, {"uid": "keep-4", "name": "保留镜头运镜", "category": "edit", "text": "保持原视频的构图、镜头运动、景深与时间节奏不变。"}, {"uid": "keep-5", "name": "保留光照及阴影", "category": "edit", "text": "保持原视频的光照及阴影不变。"}, {"uid": "keep-6", "name": "保留其他人物", "category": "edit", "text": "保持原视频的其他人物不变。"}]
+function atomic(fn){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('store','readwrite'),s=tx.objectStore('store')
+  const data=s.get('workspace2'),rows=s.getAll(jobRange)
+  let result,err
+  rows.onsuccess=()=>{
+   try{
+    const w=data.result||libraryDefaults()
+    if(!data.result)s.put(w,'workspace2')
+    result=fn(w,rows.result,s)
+   }catch(e){err=e;tx.abort()}
+  }
+  tx.oncomplete=()=>resolve(result)
+  tx.onabort=()=>reject(err||Error('本机空间不足或存储失败，请检查设备空间。'))
+ })
+}
+async function editWorkspace(op){
+ if(!op){
+  const w=await get('workspace2')
+  if(w)return w
+ }
+ return atomic((w,rows,store)=>{
+  if(!op)return w
+  if(w.revision!==op.revision)throw Error('其他页面已修改场景，请刷新后操作。')
+  const action=op.action,s=w.scenes.find(x=>x.id===op.id)
+  const active=id=>rows.some(j=>!j.end&&(id==null||j.slot===id))
+  const fresh=()=>[w.nextSlot++,w.nextSlot++,w.nextSlot++]
+  const name=op.name?.trim()||''
+  if(action==='limit'){
+   if(active())throw Error('请等待任务完成后调整并发数。')
+   if(!Number.isInteger(op.limit)||op.limit<1||op.limit>6)throw Error('请选择 1–6')
+   w.limit=op.limit
+  }else if(action==='scene')w.scenes.push({id:++w.serial,name:'',kind:'person',person:fresh(),edit:[]})
+  else if(action==='preset'){
+   if(!name||!op.text.trim()||op.text.length>8000)throw Error('请输入名称和 8000 字以内的提示词。')
+   const item=w.presets.find(p=>p.uid===op.uid)
+   if(w.presets.some(p=>p!==item&&p.category===op.category&&p.name===name))throw Error('该分类已有同名预设')
+   const values={name,text:op.text,category:op.category}
+   if(item)Object.assign(item,values)
+   else w.presets.push({uid:uid(),...values})
+  }else if(action==='forget')w.presets=w.presets.filter(p=>p.uid!==op.uid)
+  else if(action==='rename'){
+   if(name&&w.scenes.some(x=>x!==s&&x.name===name))throw Error('已有同名场景')
+   s.name=name
+  }else if(action==='kind'){
+   s.kind=op.kind
+   if(!s[s.kind].length)s[s.kind]=fresh()
+  }else if(action==='add'){
+   s[s.kind].push(w.nextSlot++)
+   const tail=new Set((op.empty||[]).filter(id=>!active(id)))
+   s[s.kind].sort((a,b)=>Number(tail.has(a))-Number(tail.has(b)))
+  }else if(action==='remove'){
+   if(active(op.slot))throw Error('请先结束任务或取消排队')
+   s[s.kind]=s[s.kind].filter(id=>id!==op.slot)
+  }else if(action==='reset'){
+   if(op.kind!==s.kind||slotsOf(s).some(active))throw Error('场景已变化或仍有执行中的任务。')
+   s[s.kind]=fresh()
+   if(op.clearOther)s[s.kind==='person'?'edit':'person']=[]
+  }else throw Error('无效的操作')
+  w.revision++;store.put(w,'workspace2')
+  return w
+ })
+}
+function reserveCard(w,rows,j,batch){
+ const scene=w.scenes.find(s=>slotsOf(s).includes(j.slot))
+ if(!scene)throw Error('该任务卡已更改，请刷新。')
+ if(rows.some(x=>!x.end&&x.slot===j.slot))throw Error('任务已在执行或排队。')
+ if(batch!==null&&(Number(batch)!==w.revision||priorReason(rows,j.slot)))throw Error('任务或场景已变化，请重新核对。')
+ if(j.parent&&rows.some(x=>x.parent===j.parent))throw Error('已提交正式版')
+ if(j.continuedFrom&&rows.some(x=>!x.end&&x.continuedFrom===j.continuedFrom))throw Error('正在续拍')
+ j.sceneId=scene.id;j.sceneKind=scene.edit.includes(j.slot)?'edit':'person'
+}
+
 
 const mobile=false
 
@@ -1174,7 +1092,7 @@ async function changeKey(remove){
 $('ok').onclick=()=>changeKey(false)
 $('remove').onclick=()=>changeKey(true)
 displayKey(!!key)
-window.addEventListener('modelchange',()=>{refreshPrices();document.querySelector('header h1').textContent=editing()?'映像 · AI 视频编辑':happy()?'映像 · 全能参考':'映像 · 人物替换'})
+window.addEventListener('modelchange',()=>refreshPrices())
 let rate=6.707307,balance,historyData=[],last='',syncing=false,playing=''
 const money=n=>'¥'+(Math.round(Number((n*rate*100).toFixed(8)))/100).toFixed(2)
 let balanceVersion=0
@@ -1192,7 +1110,7 @@ async function refreshBalance(){
   displayKey(ready)
   if(!ready){
    balance=null
-   button.textContent=mobile?'请在 Mac 设置密钥':'设置密钥查看余额'
+   button.textContent='设置密钥查看余额'
    if(!mobile)button.onclick=()=>$('dlg').showModal()
    return
   }
@@ -1413,37 +1331,32 @@ async function play(j){
  $('result').play().catch(()=>{})
  if(!online&&ios&&navigator.canShare)prepare(j)
 }
-let page=1,stamp='',selected=0,latest,firstId='',panels=[]
-function select(i){
- if(panels[selected])panels[selected].routing=current()
- selected=i
- const group=$('providerGroup')
- panels[i].root.querySelector('footer').prepend(group)
- group.hidden=false
- activateProvider(panels[i].routing||preferredRoute)
- panels.forEach((p,k)=>{p.root.hidden=i!==k;p.btn.setAttribute('aria-selected',i===k)})
-}
+let page=1,stamp='',latest,firstId='',panels=new Map()
+
 function render(x){
  latest=x;rate=x.rate
  if(balance!=null)$('bal').textContent=balanceText()
- panels.forEach((p,k)=>p.draw(x.jobs.find(j=>j.slot===k&&!j.end),x))
+ refreshTasks(x)
  let done=x.jobs.filter(j=>j.end).sort((a,b)=>b.end-a.end)
  let pending=done.filter(j=>j.state!=='已完成')
- done=done.filter(j=>j.state==='已完成')
+ done=done.filter(j=>j.state==='已完成'&&matches(j))
  const imports=pending.filter(j=>j.manual).map(j=>j.id).join(',')
  if(imports&&$('pendingBox').dataset.imports!==imports)$('pendingBox').open=true
  $('pendingBox').dataset.imports=imports
  $('pendingBox').hidden=!pending.length
- $('pendingTitle').textContent='待处理 '+pending.length+' 条 · 可直接恢复或重试 '+pending.filter(j=>j.state!=='审核拒绝'&&(j.cached||j.task&&j.state!=='生成失败')).length+' 条'
+ $('pendingTitle').textContent='待处理 '+pending.length+' 条 · 可直接恢复或重试 '+pending.filter(j=>!['审核拒绝','已取消'].includes(j.state)&&(j.cached||j.task&&j.state!=='生成失败')).length+' 条'
  $('sum').textContent=feeSummary(done)
  $('fx').textContent=x.date+' · 1 美元 ≈ '+rate.toFixed(4)+' 元 · 平台按美元结算'
  $('basis').textContent='云端耗时优先参考同分辨率、同秒数的成功记录，没有同秒数记录时参考相邻时长。上传、下载和原声处理另计。'
- 
+ if(firstId&&done[0]?.id!==firstId&&done.some(j=>j.id===firstId)){
+  if(videoPage&&page>1)$('newResults').hidden=false
+  else page=1
+ }
  firstId=done[0]?.id
  let max=Math.max(1,Math.ceil(done.length/10));page=Math.min(max,Math.max(1,page))
- $('prev').disabled=page===1;$('next').disabled=page===max;$('num').textContent=page+' / '+max
- let shown=done.slice((page-1)*10,page*10),sig=JSON.stringify([page,shown,rate,x.jobs.filter(v=>v.parent).map(v=>[v.parent,v.state])])
- let ps=JSON.stringify([pending,rate])
+ if(page===1)$('newResults').hidden=true; $('prev').disabled=page===1;$('next').disabled=page===max;$('num').textContent=page+' / '+max
+ let shown=done.slice((page-1)*10,page*10),sig=JSON.stringify([workspace.scenes.map(s=>s.name),page,shown,rate,x.jobs.filter(v=>v.parent).map(v=>[v.parent,v.state])])
+ let ps=JSON.stringify([workspace.scenes.map(s=>s.name),pending,rate])
  if($('pendingList').dataset.key!==ps){
  $('pendingList').dataset.key=ps
  $('pendingList').replaceChildren()
@@ -1460,10 +1373,16 @@ function showContinue(j){
  const box=$('continueDlg'),duration=$('moreTime'),words=$('moreWords'),submit=$('moreSubmit')
  const q=j.quality||Object.keys(spec(routeOf(j)).prices)[0],seconds=j.totalSeconds||j.seconds
  $('moreName').textContent=j.name+' · '+q+' · '+seconds+' 秒'
- $('moreReset').onclick=()=>{words.value=words.defaultValue}
+ $('moreReset').onclick=()=>{words.value=''}
+ const row=$('morePresets')
+ row.replaceChildren()
+ for(const item of workspace.presets.filter(p=>presetCategory(p)===(j.sceneKind||'person'))){
+  const button=node(row,'button',item.name)
+  button.onclick=()=>{words.value=[words.value,item.text].filter(Boolean).join('\n\n')}
+ }
  $('cancelMore').onclick=()=>box.close()
  duration.value='5'
- words.value=words.defaultValue
+ words.value=''
  duration.onchange=()=>{
   const d=+duration.value,cost=estimate(2,d,q,routeOf(j))
   $('moreCost').textContent='合成后 '+ +(seconds+d).toFixed(3)+' 秒 · 预计 '+money(cost)+'（参考 2 秒 + 新增 '+d+' 秒）'
@@ -1473,14 +1392,15 @@ function showContinue(j){
  submit.onclick=async()=>{
   submit.disabled=true
   try{
-   await api('continue',JSON.stringify({id:j.id,slot:selected,duration:+duration.value,prompt:words.value}))
-   box.close();await sync();$('progressArea').scrollIntoView({block:'center'})
+   if(!words.value.trim())throw Error('请选择预设或填写续拍提示词')
+   await api('continue',JSON.stringify({id:j.id,slot:destination(j),duration:+duration.value,prompt:words.value}),routeOf(j))
+   box.close();await sync();focusJob(j)
   }catch(e){alert(e.message)}finally{submit.disabled=false}
  }
  box.showModal()
 }
 
-// Keep the original quote separate from a provider-confirmed debit.
+
 function feeInfo(j){
  if(Number.isFinite(j.cost))return ['实扣',j.cost]
  if(j.uncertain)return ['待核对','未知']
@@ -1514,6 +1434,7 @@ function cards(list,shown){
  if(ok){
  let v=node(c,'video','');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=videoSource(j)+'#t=0.01'
  }
+ if(sceneTag(j))node(c,'button',sceneTag(j)).onclick=()=>{$('filter').value=String(j.sceneId);page=1;sync()}
  if(j.trial||j.parent)node(c,'div',j.trial?'测试片 · 前 2 秒':'正式成片').className='typeTag'
  if(remoteOnly(j))node(c,'small',j.continuedFrom?'云端播放 · 续拍片段':'云端播放 · 云端音轨').className='typeTag'
  if(j.audioNote)node(c,'small',j.audioNote)
@@ -1567,8 +1488,8 @@ function cards(list,shown){
   btn.onclick=async()=>{
     btn.disabled=true
     try{
-     let res=await api('promote',JSON.stringify({id:j.id,slot:selected}))
-     btn.textContent='正式版已提交';await sync();$('progressArea').scrollIntoView({block:'center'})
+     let res=await api('promote',JSON.stringify({id:j.id,slot:destination(j)}))
+     btn.textContent='正式版已提交';await sync();focusJob(j)
     }catch(e){btn.disabled=false;alert(e.message)}
   }
  }
@@ -1580,14 +1501,14 @@ function cards(list,shown){
  if(j.error)node(c,'small',j.error)
  if(!ok||j.raw){
   const reissue=j.state==='生成失败',known=j.task&&!reissue
-  if(j.state!=='审核拒绝'&&(known||j.cached)){
+  if(j.state!=='已取消'&&j.state!=='审核拒绝'&&(known||j.cached)){
    let retry=node(c,'button',known?(j.manual?'重新获取下载链接':'恢复原任务'):j.uncertain?'核对后重试':reissue?'重新生成':'重试上传')
    retry.className='retry'
    retry.onclick=async()=>{
     const confirmed=!!(reissue||j.uncertain)
     if(confirmed&&!confirm('请确认平台没有仍在执行或已成功的任务。继续会重新提交付费生成，可能重复扣费。'))return
     retry.disabled=true
-    try{await api('retry',JSON.stringify({id:j.id,slot:selected,confirmed}));await sync();$('progressArea').scrollIntoView({block:'center'})}
+    try{await api('retry',JSON.stringify({id:j.id,slot:destination(j),confirmed}));await sync();focusJob(j)}
     catch(e){alert(e.message);retry.disabled=false}
    }
   }
@@ -1595,40 +1516,44 @@ function cards(list,shown){
  }
  if(j.task){let details=node(c,'details','');node(details,'summary',(j.quality||'视频')+' · 任务编号');node(details,'small',j.task)
  if(feeLabel==='预估费用')node(details,'small','预估 $'+Number(feeValue.toFixed(6))+' · 平台未返回单笔实扣，以供应商账单为准。')
- if(j.state!=='已完成'&&!j.trial&&!j.continuedFrom)node(details,'button','恢复到当前页签').onclick=()=>{activateProvider(routeOf(j));panels[selected].recover(j.task)}}
+ if(j.state!=='已完成'&&!j.trial&&!j.continuedFrom)node(details,'button','查看任务卡片').onclick=()=>{focusJob(j,true)}}
  }
 }
 $('prev').onclick=()=>{page--;sync()}
 $('next').onclick=()=>{page++;sync()}
 $('refresh').onclick=()=>sync()
 async function sync(){
- if(syncing)return;syncing=true
+ if(syncing||!workspace||presetPage)return;syncing=true
  try{
  let x=await api('history'),k=JSON.stringify(x.jobs.map(j=>[j.id,j.state,j.cost]))
- if(k!==last){if(last)refreshBalance();last=k}
+ if(k!==last){if(last&&!videoPage)refreshBalance();last=k}
  historyData=x.jobs;render(x)
  }catch(e){$('basis').textContent=e.message}finally{syncing=false}
 }
 
-function setup(slot){
- const root=document.createElement('div'),btn=node(document.getElementById('tabs'),'button','')
- btn.setAttribute('role','tab');btn.onclick=()=>select(slot)
- node(btn,'strong','任务 0'+(slot+1));let meter=node(document.getElementById('meters'),'div','');meter.className='meter'
- let head=node(meter,'div','');head.className='row';node(head,'strong','任务 0'+(slot+1))
- let label=node(head,'b','空闲'),bar=node(meter,'progress',''),fileName=node(meter,'small',''),eta=node(meter,'small','等待提交');eta.className='eta';bar.max=100;bar.value=0
- btn.id='tab'+slot;root.id='panel'+slot;root.setAttribute('role','tabpanel');root.setAttribute('aria-labelledby',btn.id);btn.setAttribute('aria-controls',root.id)
+
+const editTypes=['人物替换','服装替换','背景替换','商品替换','物体移除','自由编辑']
+function setup(slot,scene,category,ordinal){
+ const root=document.createElement('div')
+ root.id='panel'+slot;root.className='task'
+ const head=node(root,'div','');head.className='row cardTop'
+ const number=node(head,'strong','任务 '+String(ordinal+1).padStart(2,'0'))
+ const label=node(head,'b','空闲'),duplicate=node(head,'button','复制任务'),remove=node(head,'button','×')
+ duplicate.className='right duplicate';duplicate.title='复制设置和参考图，原视频留空';remove.title='删除任务卡片';remove.className='closeCard';remove.setAttribute('aria-label','删除任务卡片')
+ const meter=node(root,'div','');meter.className='inlineProgress'
+ const bar=node(meter,'progress',''),fileName=node(meter,'small',''),eta=node(meter,'small',''),cancel=node(meter,'button','取消排队')
+ bar.max=100;meter.hidden=true
  root.append(document.getElementById('editor').content.cloneNode(true))
- document.getElementById('panels').append(root)
- const $=id=>document.getElementById('s'+slot+id)
+ const fields=Object.fromEntries([...root.querySelectorAll('[id]')].map(el=>[el.id,el]))
+ const $=id=>fields[id]
  for(let el of root.querySelectorAll('[id]'))el.id='s'+slot+el.id
  for(let el of root.querySelectorAll('label[for]'))el.htmlFor='s'+slot+el.htmlFor
+ const current=()=>({provider:$('supplier').value,model:$('variant').value})
  const w=$('words'),msg=x=>$('feedback').textContent=x
- const hw=happyPanel($,slot,msg)
- w.defaultValue=w.value=defaults.tasks[slot]
  let d=0,video,running=false,sending=false
 w.oninput=()=>$('count').textContent=w.value.length+' / 8000';w.oninput()
-$('reset').onclick=()=>{w.value=w.defaultValue;w.oninput()}
-$('expand').onclick=e=>{w.style.height=w.style.height?'':'62vh';e.target.textContent=w.style.height?'收起':'⤢ 展开'}
+
+
 function timeOptions(id,max,value){
  const box=$(id)
  box.replaceChildren()
@@ -1657,46 +1582,128 @@ $('ins').onchange=()=>{
 }
 $('outs').onchange=update
 function update(){
- if(slot!==selected)return
- syncQuality($('quality'));hw.show();if(happy())return
+ if(!current().model)return
+ syncQuality($('quality'),current());transition()
+ if(mode){
+  const [i,o]=times(),cost=estimate(i,o,$('quality').value,current()),sample=!!rates(spec(current())).default
+  $('time').hidden=false;$('note').hidden=false
+  $('time').textContent=mode==='edit'?'原片 '+ +d.toFixed(3)+' 秒 · 自动适配':'输入 '+ +i.toFixed(3)+' 秒'
+  $('price').textContent=o?(sample?'默认价示例 ':'预计 ')+'$'+ +cost.toFixed(4)+' · '+money(cost):'费用与余额 ↗'
+  $('note').textContent=(sample?'分档价格未公布，暂按默认报价和原片等长估算。':'按输入和输出时长合计预估。')+'以实际账单为准。云端成片请及时保存。'
+  return
+ }
  const i=+$('ins').value,o=+$('outs').value,bad=!d||invalidTime()
+ $('time').hidden=!d; $('tip').hidden=!d;$('note').hidden=bad
  $('time').textContent=d?'原片 '+Number(d.toFixed(3))+' 秒':'跟随原片'
- $('price').textContent=bad?'预计 ¥ —':'正式预计 '+money(estimate(i,o,$('quality').value))
+ $('price').textContent=bad?'费用与余额 ↗':'正式预计 '+money(estimate(i,o,$('quality').value,current()))
  $('tip').style.color=d&&bad?'#ffa58e':''
  $('tip').textContent=!d?'选择原片后可调整时长。':bad?'请检查时长，输入与整秒输出合计最多 30 秒。':(i<d-.0005?'本机仅将前 '+i+' 秒上传云端。':'上传完整原片。')+'输出最长 '+(30-Math.ceil(i))+' 秒。测试固定取前 2 秒，转正式时沿用上方设置。'
- const prediction=bad?null:forecast(o,$('quality').value)
- $('note').textContent=bad?'选择原片并设置有效时长后显示费用。':(prediction?'预计云端耗时 '+fmt(prediction.time)+' · ':'')+'计费约 '+billed(i)+' 秒输入 + '+Math.round(o)+' 秒输出。'+(adapter(current()).online?'完成后直接播放云端音轨，可下载后在本机合成原声。':o>i?'智能延续原声 · 前 '+i+' 秒保留原声，后 '+ +(o-i).toFixed(3)+' 秒使用 AI 音轨。':'保留原声 · 按输出时长截取。')
+ const prediction=bad?null:forecast(o,$('quality').value,current())
+ $('note').textContent=bad?'选择原片并设置有效时长后显示费用。':(prediction?'预计云端耗时 '+fmt(prediction.time)+' · ':'')+'计费约 '+billed(i,current())+' 秒输入 + '+Math.round(o)+' 秒输出。'+(o>i?'智能延续原声 · 前 '+i+' 秒保留原声，后 '+ +(o-i).toFixed(3)+' 秒使用 AI 音轨。':'保留原声 · 按输出时长截取。')
 }
-window.addEventListener('modelchange',()=>{if(slot===selected)update()})
+
 $('quality').onchange=update
 let images=[],loading=0,seq=0
-async function useDefault(){
- if(loading||images.length>=3)return
- loading=1
- try{
- const file=await get('photo')
- if(!file){paint();return}
- images.unshift({file,url:URL.createObjectURL(file),preset:true})
+const drafts=new Map(),kind=$('kind'),sound=$('sound')
+let mode='',type='',limit=3,extras=[],personPhotos=null,groups=new Map(),reading=0,revision=0
+for(const k of editTypes.slice(category==='edit'?1:0,category==='edit'?6:1))kind.add(new Option(k,k))
+for(let n=2;n<=15;n++)$('duration').add(new Option('输出 '+n+' 秒',n))
+$('duration').value='5'
+function transition(){
+ const next=happy(current())||'',edit=next==='edit',t=edit?kind.value:next?'全能参考':''
+ if(t===type)return
+ const was=type
+ if(!restoring)stashPrompt()
+ drafts.set(type,{sound:sound.value})
+ const person=x=>!x||x==='人物替换'
+ const group=x=>person(x)?'person':x
+ if(group(type)!==group(t)){
+  groups.set(group(type),images)
+  images=groups.get(group(t))||[]
+  personPhotos=person(t)?null:groups.get('person')
+ }
+ mode=next;type=t;limit=next?7:3
+ const draft=drafts.get(t)
+ w.value=''
+ w.oninput();msg('')
+ for(const id of ['timing','trial','trialHint','oldHelp'])$(id).hidden=!!mode
+ for(const id of ['hw','hwAssets','sound'])$(id).hidden=!mode
+ $('extraBlock').hidden=$('duration').hidden=!mode||edit
+ $('ratio').hidden=edit
+ $('linkBlock').hidden=kind.hidden=!edit
+ kind.hidden=category==='person';$('mode').hidden=true;$('need').hidden=true;$('hw').hidden=category==='person'
+ $('mode').textContent=edit?'AI 视频编辑':'全能参考'
+ $('photoName').textContent=person(t)?'人物照片':'参考图片'
+ $('promptTitle').textContent=edit?'编辑提示词':'生成提示词'
+ $('go').textContent=edit?'开始编辑 ↑':'正式生成 ↑'
+ $('need').textContent=mode?(t==='人物替换'||t==='商品替换'?'需要目标参考图':'参考图可选'):''
+ sound.value=draft?.sound||(edit?'original':'ai')
+ if(!video)$('meta').textContent=mode?'最多 7 张图片 · MP4 / MOV':'1–3 张人物照片 · 原片可多选'
  paint()
- }catch{msg('默认照片暂不可用，请手动选择。')}
- finally{loading=0}
+ if(!restoring)loadPrompt(was)
+}
+kind.onchange=()=>{transition();update()}
+$('duration').onchange=update
+$('extra').onchange=async e=>{
+ const files=[...e.target.files],id=++revision
+ extras=[];reading++;msg('')
+ try{
+  if(files.length>9)throw Error('最多再添加 9 条视频')
+  const values=[]
+  for(const file of files){
+   if(!['video/mp4','video/quicktime'].includes(file.type)||file.size>1e8)throw Error('仅支持 100 MB 内 MP4、MOV')
+   values.push({file,d:(await inspect(file)).d})
+  }
+  if(id===revision)extras=values
+ }catch(e){if(id===revision){$('extra').value='';msg(e.message)}}
+ finally{reading--;update()}
+}
+$('clearExtra').onclick=()=>{revision++;extras=[];$('extra').value=$('tracks').value=$('sourceLink').value='';update()}
+function times(){
+ return mode==='edit'?[d,d]:[d+extras.reduce((s,x)=>s+x.d,0),+$('duration').value]
+}
+function nativeForm(f,batch=false){
+ const edit=mode==='edit',[i,o]=times(),audio=[...$('tracks').files]
+ if(reading||loading)throw Error('素材读取中，请稍候')
+ if(edit&&!video)throw Error('请添加原始视频')
+ if(!video&&!images.length&&!audio.length&&!extras.length)throw Error('请添加参考素材')
+ if(!video&&sound.value==='original')throw Error('保留原声需要添加原始视频')
+ if(['人物替换','商品替换'].includes(type)&&!images.length)throw Error('请添加目标参考图')
+ if(!w.value.trim())throw Error('请选择预设或填写补充提示词')
+ if(audio.length&&sound.value!=='ai')throw Error('请切换到 AI 生成音频或清空附加素材')
+ if(audio.some(a=>!/^audio\/(mpeg|x-wav|wav|mp4|x-m4a)$/.test(a.type)||!a.size||a.size>1e7))throw Error('请使用 10 MB 内的 MP3、WAV 或 M4A')
+ if(audio.length>10)throw Error('最多 10 段参考音频')
+ if([...w.value.matchAll(/图(\d+)/g)].some(m=>+m[1]>images.length))throw Error('请核对图号，部分图片尚未添加')
+ const link=edit?$('sourceLink').value.trim():''
+ if(link&&!validMedia(link))throw Error('原片链接无效')
+ if(link&&!/^https:\/\//.test(link))throw Error('原片链接须为 HTTPS')
+ if(link&&!batch&&!confirm('确认将所填链接作为编辑对象、本地原片用于对比和音轨，并付费提交？'))throw Error('已取消')
+ if(video)f.append('clip',video)
+ if(!edit)for(const x of extras)f.append('extra',x.file)
+ for(const x of images)f.append('photo',x.file)
+ for(const x of audio)f.append('audio',x)
+ const values={seconds:d,inputSeconds:i,outputSeconds:o,quality:$('quality').value,ratio:edit?'adaptive':$('ratio').value,editType:type,audioMode:sound.value,link,prompt:w.value.trim()}
+ for(const [k,v] of Object.entries(values))f.append(k,v)
+}
+
+function useDefault(){
+ if(!portrait||loading||images.length>=limit||images.some(x=>x.preset))return
+ images.unshift({file:portrait,url:URL.createObjectURL(portrait),preset:true});paint()
 }
 $('preset').onclick=useDefault
-useDefault()
 function paint(){
+ cacheMedia()
  $('thumbs').replaceChildren()
- images.forEach((f,i)=>{
- let b=node($('thumbs'),'button','');b.className='thumb';b.title='移除图 '+(i+1)
- let im=node(b,'img','');im.src=f.url;node(b,'span',f.preset?'默认 ×':'图 '+(i+1)+' ×')
- b.onclick=()=>{URL.revokeObjectURL(f.url);images.splice(i,1);paint()}
- })
- $('preset').hidden=!hasPhoto||images.some(f=>f.preset)||images.length>=3
- $('pbox').hidden=images.length>=3
- $('nimg').textContent=images.length+' / 3'
+ images.forEach(photoTile)
+ $('preset').hidden=!portrait||!!personPhotos||images.some(f=>f.preset)||images.length>=limit
+ $('fromLibrary').hidden=$('pbox').hidden=images.length>=limit
+ $('nimg').textContent=images.length+' / '+limit
+ if(!restoring)compose()
 }
 async function add(files){
- if(images.length+loading+files.length>3)return msg('每条任务最多选 3 张图片')
+ if(images.length+loading+files.length>limit)return msg('最多选择 '+limit+' 张图片')
  if(loading)return msg('照片处理中，请稍候')
+ const dest=images
  msg('');loading=files.length
  for(let f of files){
  try{
@@ -1706,77 +1713,1132 @@ async function add(files){
  }
  if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>1e7)throw Error('照片格式或大小不符合要求')
  let im=new Image();im.src=URL.createObjectURL(f);await im.decode()
- images.push({file:f,url:im.src});paint()
+ dest.push({file:f,url:im.src});paint()
  }catch(e){msg(e.message)}finally{loading--}
  }
 }
-function clip(f){
- if(!f)return
- let token=++seq;d=0;video=null;resetTime();msg('')
- let box=$('vbox'),old=box.querySelector('video')
+function prepareClip(file){
+ if(file.size>1e8||!['video/mp4','video/quicktime'].includes(file.type))throw Error('仅支持 100 MB 以内的 MP4 或 MOV')
+ return new Promise((resolve,reject)=>{
+  const v=document.createElement('video'),url=URL.createObjectURL(file)
+  v.muted=true;v.playsInline=true;v.preload='metadata'
+  const timer=setTimeout(()=>finish('读取视频超时'),20000)
+  function finish(error){
+   clearTimeout(timer);v.onerror=v.onloadedmetadata=null
+   if(error){URL.revokeObjectURL(url);reject(Error(error))}
+   else resolve({file,v})
+  }
+  v.onerror=()=>finish('无法读取视频')
+  v.onloadedmetadata=()=>finish(!Number.isFinite(v.duration)||v.duration<=0||!v.videoWidth?'无法读取视频':!mode&&v.duration<2?'视频不足 2 秒':'')
+  v.src=url
+ })
+}
+function installClip({file,v}){
+ const box=$('vbox'),old=box.querySelector('video')
  if(old)URL.revokeObjectURL(old.src)
- box.innerHTML='<span>＋</span>原始视频'
- $('info').textContent='请选择视频';$('meta').textContent='1–3 张照片 · 1 条原片'
- if(f.size>1e8||!['video/mp4','video/quicktime'].includes(f.type))return msg('仅支持 100 MB 以内的 MP4 或 MOV')
- let v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='metadata'
- v.onerror=()=>{if(token===seq)msg('无法读取视频')}
- v.onloadedmetadata=()=>{
- if(token!==seq)return
- if(!(Number.isFinite(v.duration)&&v.duration>=2&&v.videoWidth))return msg('请选择至少 2 秒的视频')
- d=v.duration;video=f;v.currentTime=.1;$('info').textContent=f.name.slice(0,35);$('meta').textContent=v.videoWidth+' × '+v.videoHeight+' · '+(f.size/1e6).toFixed(2)+' MB';resetTime()
+ $('sourceLink').value=''
+ box.replaceChildren(v)
+ d=v.duration;video=file;v.currentTime=.1
+ $('info').textContent=file.name.slice(0,35);$('info').title=file.name
+ $('meta').textContent=v.videoWidth+' × '+v.videoHeight+' · '+(file.size/1e6).toFixed(2)+' MB'
+ resetTime();restoreTime();cacheMedia();remember()
+ return mediaWrite
+}
+let clipPending=false
+async function clip(file){
+ if(!file)return
+ const ticket=++seq
+ clipPending=true;msg('')
+ try{
+  const prepared=await prepareClip(file)
+  if(ticket!==seq||disposed){URL.revokeObjectURL(prepared.v.src);return}
+  await installClip(prepared)
+ }catch(e){if(ticket===seq)msg(e.message)}
+ finally{if(ticket===seq)clipPending=false}
+}
+async function importClips(files){
+ if(!files.length||running||sending||disposed)return
+ if(restoring||loading||reading||clipPending)return msg('请等待当前素材读取完成。')
+ if(files.length===1)return clip(files[0])
+ const get=id=>document.getElementById(id)
+ const dialog=get('videoBatch'),progress=get('batchProgress'),detail=get('batchDetail'),stop=get('batchStop')
+ if(dialog.open)return
+ const template=copyTemplate(),failures=[],warnings=[]
+ let reuse=!video&&!$('sourceLink').value.trim(),count=0,created=0,stopped=false
+ progress.max=files.length;progress.value=0
+ stop.disabled=false
+ stop.onclick=()=>{stopped=true;stop.disabled=true;detail.textContent='完成当前文件后停止'}
+ dialog.oncancel=e=>{e.preventDefault();stop.click()}
+ dialog.showModal()
+ try{
+  for(const file of files){
+   if(stopped)break
+   detail.textContent=(progress.value+1)+' / '+files.length+' · '+file.name
+   let prepared
+   try{prepared=await prepareClip(file)}
+   catch(e){failures.push(file.name+'（'+e.message+'）');progress.value++;continue}
+   let save
+   try{
+    if(reuse){
+     reuse=false
+     save=installClip(prepared)
+    }else{
+     const currentScene=sceneBy(scene.id)
+     if(currentScene?.kind!==category||!currentScene[category].includes(slot))throw Error('场景已变化，请刷新后重试')
+     const empty=currentScene[category].filter(id=>panels.get(id)?.blankSlot()&&!historyData.some(j=>j.slot===id&&j.state!=='已取消'))
+     if(!await modify('add',{id:scene.id,empty}))throw Error('未能新建任务')
+     const id=workspace.nextSlot-1
+     copies.set(id,structuredClone(template))
+     showScene()
+     const card=panels.get(id)
+     await card.ready
+     save=card.installClip(prepared)
+     created++
+    }
+    count++
+    if(!await save)warnings.push(file.name+' 未能缓存，刷新前请检查本机空间')
+    progress.value++
+   }catch(e){
+    if(!prepared.v.isConnected)URL.revokeObjectURL(prepared.v.src)
+    warnings.push(e.message);break
+   }
+  }
+ }finally{
+  dialog.close()
+  const left=files.length-count-failures.length
+  msg(['已导入 '+count+' / '+files.length+' 条视频，新建 '+created+' 张任务卡，未提交生成。',failures.length?'已跳过 '+failures.join('、'):'',left?'剩余 '+left+' 条未导入。':'',...warnings].filter(Boolean).join(' '))
  }
- box.replaceChildren(v);v.src=URL.createObjectURL(f)
 }
 for(let [id,area] of [['photo','pbox'],['clip','vbox']]){
- let accept=fs=>id==='photo'?add([...fs]):fs.length>1?msg('只能选择一条视频'):clip(fs[0])
+ const accept=fs=>id==='photo'?add([...fs]):importClips([...fs])
  $(id).onchange=e=>{accept(e.target.files);e.target.value=''}
  $(area).ondragover=e=>e.preventDefault();$(area).ondrop=e=>{e.preventDefault();accept(e.dataTransfer.files)}
 }
-async function run(create,lookup=false,trial=false){
- if(sending||running)return
- if(!happy()&&!lookup&&(!video||!d))return msg('请添加有效原片。')
- if(!happy()&&create&&invalidTime())return msg($('tip').textContent)
- if(!happy()&&create&&(loading||!images.length||!w.value.trim()))return msg('请添加人物照片和提示词。')
- let task=create?'':$('task').value.trim()
- if(!create&&!task)return msg('请填写任务编号。')
- let f=new FormData();if(trial)f.append('trial','1');f.append('slot',slot);f.append('task',task)
- if(!happy()&&!lookup){f.append('clip',video);f.append('seconds',d)}
- if(!happy()&&create){f.append('inputSeconds',$('ins').value);f.append('outputSeconds',$('outs').value);images.forEach(x=>f.append('photo',x.file));f.append('prompt',w.value);for(let id of ['quality','ratio'])f.append(id,$(id).value)}
- sending=true;$('trial').disabled=$('go').disabled=true;label.textContent='正在提交';eta.textContent='正在传输素材'
+function buildForm(create,lookup,trial,batch=false){
+ if(sending||running||restoring||clipPending)throw Error('当前任务忙，请稍后再试')
+ if(create&&w.value.trim().length>8000)throw Error('合并后的提示词超过 8000 字，请减少预设或补充内容。')
+ if((!mode||!create)&&!lookup&&(!video||!d))throw Error('缺少有效原片')
+ if(mode&&images.length>7)throw Error('最多 7 张参考图')
+ if(!mode&&create&&images.length>3)throw Error('请将参考图减少至 3 张以内')
+ if(category==='person'&&create&&!images.length)throw Error('请添加目标参考图。')
+ if(!mode&&create&&invalidTime())throw Error($('tip').textContent)
+ if(!mode&&create&&(loading||!images.length||!w.value.trim()))throw Error('请添加人物照片，并选择预设或填写补充提示词。')
+ const task=create?'':$('task').value.trim()
+ if(!create&&!task)throw Error('请填写任务编号。')
+ const f=new FormData()
+ if(trial)f.append('trial','1')
+ f.append('slot',slot);f.append('task',task)
+ if(mode&&create){
+  nativeForm(f,batch)
+  if([...f.values()].reduce((s,x)=>s+(x.size||0),0)>100000000)throw Error('素材合计超过 100 MB')
+ }else if(!lookup){f.append('clip',video);f.append('seconds',d)}
+ if(create&&!mode){
+  f.append('inputSeconds',$('ins').value);f.append('outputSeconds',$('outs').value)
+  images.forEach(x=>f.append('photo',x.file));f.append('prompt',w.value)
+  for(const id of ['quality','ratio'])f.append(id,$(id).value)
+ }
+ return f
+}
+async function submitForm(f,routing,batch){
+ sending=true;meter.hidden=false;cancel.hidden=true;$('trial').disabled=$('go').disabled=true;label.textContent='正在提交';eta.textContent='正在传输素材'
  try{
- if(!key)return document.getElementById('dlg').showModal()
- await (happy()?hw.submit(task,lookup):enqueue(f));running=true;msg('任务已提交，可切换页签继续添加。');await sync()
- }catch(e){msg(e.message)}finally{sending=false;$('trial').disabled=$('go').disabled=running;if(!running){label.textContent='空闲';eta.textContent='等待提交'}}
+  if(!(await api('ready',null,routing)).ready){
+   if(batch)throw Error('供应商密钥不可用')
+   return openKey(routing)
+  }
+  if(!sameRoute(current(),routing))throw Error('供应商或模型已切换，请重新提交')
+  await enqueue(f,routing)
+  running=true;msg('已加入本机队列。');await sync()
+ }finally{
+  sending=false;$('trial').disabled=$('go').disabled=running
+  if(!running){meter.hidden=true;label.textContent='空闲';eta.textContent='等待提交'}
+ }
+}
+async function run(create,lookup=false,trial=false){
+ if(sending||running||restoring)return
+ try{await submitForm(buildForm(create,lookup,trial),current(),false)}catch(e){msg(e.message)}
 }
 $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('check').onclick=()=>run(false);$('import').onclick=()=>run(false,true)
 
  function draw(j,x){
- update()
- if(running&&!j)msg(x.jobs.find(t=>t.slot===slot)?.state==='已完成'?'已完成，请到我的视频查看。':'请展开下方「待处理」查看原因。')
+ meter.hidden=!j&&!sending
+ cancel.hidden=!j?.waiting
+ if(j)cancel.onclick=async()=>{try{await api('unqueue',j.id);await sync()}catch(e){msg(e.message)}}
+ if(!running&&!sending)update()
+ if(running&&!j)msg(({'已完成':'已完成，请到我的素材查看。','已取消':'已取消排队，未提交新任务。'})[x.jobs.find(t=>t.slot===slot)?.state]||'请展开下方「待处理」查看原因。')
  running=!!j
- for(let el of root.querySelectorAll('input,button,textarea,select'))el.disabled=running||sending
+ for(let el of root.querySelectorAll('input,button,textarea,select'))if(el!==cancel&&el!==duplicate)el.disabled=running||sending
  fileName.textContent=j?.name||''
  if(!j&&sending)return
- if(!j){label.textContent=sending?'正在提交':'空闲';eta.textContent=sending?'正在传输素材':'等待提交';bar.value=0;return}
+ if(!j){const previous=x.jobs.find(v=>v.slot===slot);label.textContent=sending?'正在提交':previous?.state||'空闲';eta.textContent=sending?'正在传输素材':'等待提交';bar.value=0;return}
  let elapsed=Math.max(0,x.now-(j.start||x.now))
  const upload=j.state==='上传素材'
  const pct=upload&&j.total?Math.floor(j.sent/j.total*100):null
  if(pct===null)bar.removeAttribute('value');else bar.value=pct
- label.textContent=j.state+(pct===null?'':' · '+pct+'%')
+ label.textContent=(j.waiting?'本机排队':j.state)+(pct===null?'':' · '+pct+'%')
  fileName.textContent=catalog[routeOf(j).provider].name+' · '+(j.trial?'测试 · ':j.parent?'正式 · ':'')+(j.detail||j.name);fileName.title=j.name
  const pred=forecast(j.seconds,j.quality,routeOf(j))
  eta.textContent='累计已用 '+fmt(elapsed)+' · '+(j.state==='云端生成'?cloudEta(j,x.now):upload&&pct===100?'等待平台确认':j.cloud?'云端实际 '+fmt(j.cloud):pred?'预计云端另需 '+fmt(pred.time):'等待平台状态')
  }
  function recover(id){$('task').value=id;$('resume').open=true;$('resume').scrollIntoView()}
- panels.push({root,btn,draw,recover,resetPhoto:async()=>{
- for(const im of images.filter(i=>i.preset))URL.revokeObjectURL(im.url)
- images=images.filter(i=>!i.preset);paint()
- if(!images.length&&hasPhoto)await useDefault()
-}})
+  const provider=$('supplier'),model=$('variant'),editGroup=category==='edit'
+ const key='card:'+slot
+ let disposed=false,restoring=true,reviveTime=null
+ const editModel='alibaba/happywan-video-edit-spicy-pro'
+ const models=p=>serviceModels(catalog[p]).filter(([id])=>!editGroup||id===editModel)
+ for(const [id,p] of Object.entries(catalog))if(models(id).length)provider.add(new Option(p.name,id))
+ function routeCard(r){
+  provider.value=editGroup?'siray':r.provider
+  if(!provider.value)provider.value='siray'
+  model.replaceChildren(...models(provider.value).map(([id,m])=>new Option(m.name.replace(' · AI 视频编辑','').replace(' · 标准版','').replace(' · 全能参考',''),id)))
+  if(models(provider.value).some(([id])=>id===r.model))model.value=r.model
+  model.title=model.value
+  update()
+  refreshPrices(current()).then(update)
+  $('price').title='查看供应商余额和价格'
+ }
+ // Keep the assembled value in the legacy field so both request adapters use the same text.
+ let promptParts={chosen:[],extra:''}
+ const promptStates=new Map()
+ const supplement=$('supplement'),extraBox=$('extraWords')
+ function inferPrompt(text){
+  const hit=workspace.presets.find(p=>presetCategory(p)===category&&p.text===text)
+  if(hit)return {chosen:[{...hit}],extra:''}
+  return {chosen:[],extra:text||''}
+ }
+ function stashPrompt(){promptStates.set(type,structuredClone(promptParts))}
+ function loadPrompt(was){
+  let saved=promptStates.get(type)
+  if(!saved&&category==='person'&&was!==undefined){
+   const prior=promptStates.get(was)
+   if(prior&&(prior.chosen.length||prior.extra))saved=prior
+  }
+  promptParts=saved?{chosen:structuredClone(saved.chosen),extra:saved.extra||''}:inferPrompt(w.value)
+  extraBox.hidden=true
+  supplement.value=promptParts.extra
+  compose();chips()
+ }
+ function compose(){
+  const p=promptParts
+  w.value=[...p.chosen.map(x=>x.text),p.extra].filter(v=>v?.trim()).join('\n\n')
+  $('assembled').textContent=w.value
+  $('previewWords').hidden=!w.value
+  w.oninput()
+  $('count').classList.toggle('tooLong',w.value.length>8000)
+  const b=$('chips').querySelector('.supplement')
+  if(b)b.textContent=(extraBox.hidden?'＋ ':'－ ')+'补充提示词'+(p.extra.trim()?' · 已填写':'')
+ }
+ supplement.oninput=()=>{promptParts.extra=supplement.value;compose()}
+ function chips(){
+  const row=$('chips'),p=promptParts
+  row.replaceChildren()
+  const conflict=type==='服装替换'?['keep-2']:type==='背景替换'?['keep-3','keep-5']:[]
+  const available=workspace.presets.filter(item=>presetCategory(item)===category&&!conflict.includes(item.uid))
+  for(const item of available){
+   const pos=p.chosen.findIndex(x=>x.uid===item.uid)
+   const b=node(row,'button',item.name)
+   b.title=pos>=0?p.chosen[pos].text:item.text
+   b.setAttribute('aria-pressed',String(pos>=0))
+   if(pos>=0)b.dataset.order=pos+1
+   b.onclick=()=>{
+    if(pos<0){p.chosen.push({...item})}
+    else p.chosen.splice(pos,1)
+    compose();chips();remember()
+   }
+  }
+  for(const item of p.chosen.filter(x=>!available.some(y=>y.uid===x.uid))){
+   const moved=workspace.presets.some(y=>y.uid===item.uid)
+   const old=node(row,'button',item.name+(moved?' · 已移类 ×':' · 已删除 ×'))
+   old.dataset.order=p.chosen.indexOf(item)+1
+   old.title=item.text;old.setAttribute('aria-pressed','true')
+   old.onclick=()=>{p.chosen=p.chosen.filter(x=>x!==item);compose();chips();remember()}
+  }
+  if(!available.length){
+   const empty=node(row,'button','＋ 添加提示词预设')
+   empty.onclick=()=>document.getElementById('presets').click()
+  }
+  const add=node(row,'button','补充提示词')
+  add.className='supplement'
+  add.setAttribute('aria-expanded',String(!extraBox.hidden))
+  add.onclick=()=>{
+   extraBox.hidden=!extraBox.hidden
+   add.setAttribute('aria-expanded',String(!extraBox.hidden))
+   compose()
+   if(!extraBox.hidden)supplement.focus()
+  }
+  compose()
+  if(running||sending)for(const b of row.children)b.disabled=true
+ }
+ // Image numbers in selected prompts refer to the files, not to fixed grid positions.
+ function movePhoto(from,to){
+  if(running||sending||restoring||disposed||loading||from===to||to<0||to>=images.length)return
+  const before=images.slice()
+  images.splice(to,0,images.splice(from,1)[0])
+  const order=before.map(file=>images.indexOf(file)+1)
+  const renumber=text=>text.replace(/((?:图片|图像|图|\bimage)\s*#?\s*)([1-9]\d*)(?!\d)/gi,
+   (whole,prefix,n)=>order[n-1]?prefix+order[n-1]:whole)
+  function remap(parts){
+   for(const p of parts.chosen)p.text=renumber(p.text)
+   parts.extra=renumber(parts.extra||'')
+  }
+  remap(promptParts)
+  // Wan and HappyWan person replacement share a single photo array.
+  if(!type||type==='人物替换'){
+   const other=promptStates.get(type?'':'人物替换')
+   if(other)remap(other)
+  }
+  supplement.value=promptParts.extra
+  chips();paint();remember()
+  msg('已将图'+(from+1)+'移到图'+(to+1)+'，请核对提示词中的图号。')
+ }
+ function photoTile(f,i){
+  const tile=node($('thumbs'),'div','')
+  tile.className='thumb'
+  const label='图'+(i+1),movable=images.length>1
+  const drag=node(tile,'button','')
+  drag.className='photoDrag'
+  drag.title=label+' · '+f.file.name+(movable?' · 拖动或按方向键调整顺序':'')
+  drag.setAttribute('aria-label',drag.title)
+  const im=node(drag,'img','')
+  im.src=f.url;im.alt='';im.draggable=false
+  node(drag,'span',label+(f.preset?' 默认':''))
+  const remove=node(tile,'button','×')
+  remove.className='dropPhoto';remove.title='移除'+label
+  remove.setAttribute('aria-label',remove.title)
+  remove.onclick=()=>{URL.revokeObjectURL(f.url);images.splice(i,1);paint()}
+  if(!movable)return
+  drag.classList.add('movable')
+  drag.onkeydown=e=>{
+   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return
+   e.preventDefault()
+   const to=i+(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1)
+   movePhoto(i,to)
+   $('thumbs').children[to]?.querySelector('.photoDrag').focus()
+  }
+  drag.onpointerdown=e=>{
+   if(e.button!==0||!e.isPrimary||loading||running||sending||restoring)return
+   const startX=e.clientX,startY=e.clientY,tiles=[...$('thumbs').children]
+   let active=false,target=null
+   drag.setPointerCapture(e.pointerId)
+   const hit=ev=>tiles.find(t=>{
+    const r=t.getBoundingClientRect()
+    return ev.clientX>=r.left&&ev.clientX<=r.right&&ev.clientY>=r.top&&ev.clientY<=r.bottom
+   })
+   function finish(){
+    tile.classList.remove('dragging')
+    drag.style.transform=''
+    target?.classList.remove('placeHere')
+    drag.onpointermove=drag.onpointerup=drag.onpointercancel=drag.onlostpointercapture=null
+   }
+   drag.onpointercancel=drag.onlostpointercapture=finish
+   drag.onpointermove=ev=>{
+    const x=ev.clientX-startX,y=ev.clientY-startY
+    if(!active&&Math.hypot(x,y)<5)return
+    active=true;tile.classList.add('dragging')
+    drag.style.transform='translate('+x+'px,'+y+'px)'
+    target?.classList.remove('placeHere')
+    target=hit(ev)
+    if(target!==tile)target?.classList.add('placeHere')
+   }
+   drag.onpointerup=ev=>{
+    const to=tiles.indexOf(hit(ev))
+    finish()
+    if(active&&images[i]===f)movePhoto(i,to)
+   }
+  }
+ }
+ function snapshot(){
+  stashPrompt()
+  return {route:current(),kind:kind.value,words:w.value,prompts:[...promptStates],sound:sound.value,quality:$('quality').value,ratio:$('ratio').value,ins:$('ins').value||reviveTime?.ins,outs:$('outs').value||reviveTime?.outs,duration:$('duration').value,drafts:[...drafts]}
+ }
+ function copyTemplate(){
+   const state=structuredClone(snapshot())
+   // Only the current reference pictures travel to the new task. Never clone job or video data.
+   const part=state.prompts.find(([t])=>t===type)[1]
+   state.prompts=[[type,part]];state.drafts=[]
+   if(d){
+    const follow=Math.min(15,+d.toFixed(3))
+    if(+state.ins===follow)state.ins=''
+    if(+state.outs===follow)state.outs=''
+   }
+   const media={sets:[[!type||type==='人物替换'?'person':type,images.map(im=>im.file)]]}
+   return {state,media}
+ }
+ duplicate.onclick=async()=>{
+  if(restoring||loading||reading||disposed)return msg('请等待素材读取完成。')
+  if(duplicate.disabled)return
+  duplicate.disabled=true
+  try{
+   const {state,media}=copyTemplate()
+   const empty=sceneBy(scene.id)[category].filter(id=>id!==slot&&panels.get(id)?.blankSlot()&&!priorReason(historyData,id))
+   if(!await modify('add',{id:scene.id,empty}))return
+   const id=workspace.nextSlot-1
+   copies.set(id,{state,media})
+   sceneId=scene.id
+   showScene()
+   const card=panels.get(id)
+   card.root.scrollIntoView({block:'nearest',behavior:'smooth'})
+   card.root.classList.add('copied')
+   setTimeout(()=>card.root.classList.remove('copied'),1600)
+  }catch(e){msg('复制失败 · '+e.message)}
+  finally{duplicate.disabled=false}
+ }
+
+ $('fromLibrary').onclick=()=>{
+  if(loading||restoring||running||sending)return
+  const target=images
+  choosePictures(limit-images.length,files=>{
+   if(target===images&&!disposed&&!running&&!sending)add(files)
+  },msg).catch(()=>msg('图库读取失败，请检查本机存储权限。'))
+ }
+ function remember(){
+  if(disposed||restoring)return
+  const state=snapshot()
+  try{localStorage.setItem(key,JSON.stringify(state))}catch{msg('无法保存草稿，请检查本机空间。')}
+ }
+ let mediaWrite,mediaVersion=0
+ function reviveFile(value){
+  return value?.bytes instanceof ArrayBuffer?new File([value.bytes],value.name,{type:value.type,lastModified:value.lastModified}):value
+ }
+ async function saveFiles(data,version){
+  try{await local(key,data);return true}catch{
+   // Some WebKit stores reject File / Blob records but support ArrayBuffer.
+   async function encode(file){
+    return file?{name:file.name,type:file.type,lastModified:file.lastModified,bytes:await file.arrayBuffer()}:null
+   }
+   const sets=[]
+   for(const [name,items] of data.sets)sets.push([name,await Promise.all(items.map(encode))])
+   const encoded={sets,video:await encode(data.video)}
+   if(disposed||version!==mediaVersion)return false
+   await local(key,encoded)
+   return true
+  }
+ }
+ function cacheMedia(){
+  if(disposed||restoring||!storage)return
+  const data=new Map(groups)
+  data.set(!type||type==='人物替换'?'person':type,images)
+  const sets=[...data].map(([k,arr])=>[k,arr.map(x=>x.preset?null:x.file)])
+  mediaWrite=saveFiles({sets,video},++mediaVersion).then(()=>true,()=>{msg('未能缓存当前素材，请检查存储空间。');return false})
+ }
+ async function init(){
+  const copy=copies.get(slot)
+  copies.delete(slot)
+  let state=copy?.state,media=copy?.media
+  if(!copy)try{state=JSON.parse(localStorage.getItem(key))}catch{}
+  if(state?.kind&&[...kind.options].some(o=>o.value===state.kind))kind.value=state.kind
+  routeCard(state?.route||preferredRoute)
+  if(state){
+   for(const [k,v] of state.drafts||[])drafts.set(k,v)
+   for(const id of ['sound','ratio','duration','quality'])if(state[id])$(id).value=state[id]
+   w.value=state.words;w.oninput()
+  }
+  if(!copy)try{if(storage)media=await local(key)}catch{msg('素材缓存读取失败')}
+  if(disposed)return
+  if(media){
+   for(const [k,items] of media.sets){
+    const arr=[]
+    for(const item of items){
+     const file=reviveFile(item)||portrait
+     if(file)arr.push({file,preset:!item,url:URL.createObjectURL(file)})
+    }
+    groups.set(k,arr)
+   }
+   images=groups.get(!type||type==='人物替换'?'person':type)||[]
+   personPhotos=type&&type!=='人物替换'?groups.get('person')||[]:null
+   paint()
+   reviveTime=state
+   if(media.video)await clip(reviveFile(media.video))
+  }else if(!editGroup&&(!type||type==='人物替换'))useDefault()
+  paint()
+  if(state){w.value=state.words;w.oninput()}
+  for(const [t,p] of state?.prompts||[])promptStates.set(t,p)
+  loadPrompt()
+  restoring=false
+  update()
+  if(copy?.reset){remember();cacheMedia();return mediaWrite}
+  if(copy){remember();cacheMedia();msg('已复制设置和参考图，请添加新视频。')}
+ }
+ function restoreTime(){
+  if(!reviveTime)return
+  const v=reviveTime;reviveTime=null
+  if(v.ins&&[...$('ins').options].some(o=>o.value===v.ins)){
+   $('ins').value=v.ins;$('ins').onchange()
+  }
+  if(v.outs&&[...$('outs').options].some(o=>o.value===v.outs))$('outs').value=v.outs
+  update()
+ }
+ $('price').onclick=()=>{activateProvider(current());document.getElementById('config').click()}
+ provider.onchange=()=>{routeCard({provider:provider.value});remember()}
+ model.onchange=()=>{routeCard(current());remember();chips()}
+ root.addEventListener('input',e=>{if(e.target===w){promptParts=inferPrompt(w.value);supplement.value=promptParts.extra;chips()}remember()})
+ root.addEventListener('change',e=>{remember();if(e.target!==supplement)chips()})
+
+ remove.onclick=async()=>{
+  if(running||sending||restoring)return
+  if(!confirm('删除这张任务卡片和本机草稿？已生成的视频及其场景标签会保留。'))return
+  if(!await modify('remove',{id:scene.id,slot}))return
+  await discardDraft().catch(()=>msg('部分旧缓存清理失败'))
+  showScene()
+ }
+ function refreshPortrait(){
+  if(editGroup||running||sending)return
+  const target=personPhotos||images
+  const i=target.findIndex(x=>x.preset)
+  if(i>=0){URL.revokeObjectURL(target[i].url);target.splice(i,1)}
+  if((i>=0||!target.length)&&portrait)target.splice(Math.max(i,0),0,{file:portrait,preset:true,url:URL.createObjectURL(portrait)})
+  paint()
+ }
+ async function appendPictures(files){
+  if(disposed||restoring||loading||reading)return '素材读取中'
+  if(running||sending||lookupSlot(slot))return '执行或排队中'
+  const target=images,missing=[]
+  for(const file of files){
+   let duplicate=false
+   for(const {file:existing} of images){
+    if(existing.name!==file.name||existing.size!==file.size)continue
+    const a=new Uint8Array(await existing.arrayBuffer()),b=new Uint8Array(await file.arrayBuffer())
+    if(a.every((v,i)=>v===b[i])){duplicate=true;break}
+   }
+   if(!duplicate)missing.push(file)
+  }
+  if(!missing.length)return '已包含所选图片'
+  if(target!==images||disposed||loading||reading)return '素材已变化'
+  if(running||sending||lookupSlot(slot))return '执行或排队中'
+  if(images.length+missing.length>limit)return '剩余名额不足'
+  // The gallery has already validated these files. Keep separate URLs for independent removal.
+  for(const file of missing)images.push({file,url:URL.createObjectURL(file)})
+  paint()
+  if(!await mediaWrite)return '已添加但未能缓存，请检查本机空间'
+  return ''
+ }
+ function blankSlot(){
+  return !video&&!clipPending&&!restoring&&!disposed&&!running&&!sending&&!$('sourceLink').value.trim()&&!extras.length
+ }
+ function quote(){
+  if(disposed||running||sending)throw Error('执行或排队中')
+  if(clipPending||restoring||loading||reading)throw Error('素材读取中')
+  const routing=current(),form=buildForm(true,false,false,true)
+  const quality=form.get('quality'),i=Number(form.get('inputSeconds')),o=Number(form.get('outputSeconds'))
+  const cost=estimate(i,o,quality,routing)
+  if(!Number.isFinite(cost)||cost<=0)throw Error('暂无有效价格')
+  const link=form.get('link')
+  const name=video?.name||'参考素材'
+  form.set('batch','1')
+  return {form,routing,cost,name,quality,link,sample:!!rates(spec(routing)).default}
+ }
+ async function enqueueQuote(entry){
+  if(running||sending||disposed)throw Error('任务状态已变化')
+  await submitForm(entry.form,entry.routing,true)
+ }
+ function resetPictures(){
+  return images.map(item=>item.preset?null:item.file)
+ }
+ function releaseCard(){
+  disposed=true;seq++;mediaVersion++
+  for(const arr of new Set([...groups.values(),images]))for(const im of arr)URL.revokeObjectURL(im.url)
+  const v=$('vbox').querySelector('video')
+  if(v)URL.revokeObjectURL(v.src)
+  root.remove();panels.delete(slot)
+ }
+ async function discardDraft(){
+  releaseCard()
+  localStorage.removeItem(key)
+  if(storage)await local(key,undefined)
+ }
+ const card={resetPictures,releaseCard,discardDraft,resetBusy:()=>running||sending||restoring||clipPending||loading||reading,blankSlot,quote,enqueueQuote,installClip,appendPictures,root,draw,recover,chips,refreshPortrait,busy:()=>running||sending,title:i=>{ordinal=i;number.textContent='任务 '+String(i+1).padStart(2,'0')}}
+ panels.set(slot,card)
+ card.ready=init().catch(e=>{restoring=false;msg(e.message)})
+
 }
-for(let i=0;i<3;i++)setup(i)
-configure();select(0);await sync();resume()
-setInterval(()=>{if(!document.hidden)sync()},3000);setInterval(()=>{if(!document.hidden)refreshBalance()},60000)
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){sync();refreshBalance()}})
+
+const copies=new Map()
+const presetPage=['#presets-person','#presets-edit'].includes(location.hash)
+let videoPage=location.hash==='#assets'
+const presetKind=location.hash==='#presets-edit'?'edit':'person'
+function navigation(){
+ const separate=presetPage||videoPage
+ document.title=(presetPage?'提示词预设 · ':videoPage?'我的素材 · ':'')+'Frame Studio'
+ document.body.classList.toggle('videoPage',videoPage)
+ $('assetHead').hidden=!videoPage
+ $('videos').querySelector('h1').textContent=videoPage?'生成视频':'我的素材'
+ $('workspace').hidden=presetPage
+ $('library').hidden=!presetPage
+ $('backStudio').hidden=!separate
+ for(const id of ['presets','videoNav','config'])$(id).hidden=separate
+ if(presetPage)$('library').prepend($('status'))
+}
+navigation()
+$('backStudio').onclick=()=>{
+ window.close()
+ setTimeout(()=>location.replace(location.pathname),120)
+}
+function notifyTabs(action){
+ try{localStorage.setItem('studio:change',JSON.stringify({action,time:Date.now()}))}catch{}
+}
+async function readWorkspace(){
+ const next=await api('workspace')
+ if(next.revision<=workspace.revision)return
+ if(presetPage&&JSON.stringify(workspace.presets)!==JSON.stringify(next.presets)){
+  $('libInfo').textContent='其他页面已修改预设，请先保留草稿并刷新。'
+  return
+ }
+ const retired=[...panels.keys()].filter(id=>!next.scenes.some(scene=>slotsOf(scene).includes(id)))
+ workspace=next
+ for(const id of retired)panels.get(id).releaseCard()
+ if(retired.length&&!videoPage&&!presetPage)showScene()
+ if(videoPage){updateFilters();if(latest)sync()}
+ else if(!presetPage)panels.forEach(p=>p.chips())
+}
+window.addEventListener('storage',async e=>{
+ if(!workspace||e.key!=='studio:change'||!e.newValue)return
+ try{
+  const {action}=JSON.parse(e.newValue)
+  if(action==='photo'){
+   if(!presetPage)applyGallery(await local('gallery'))
+  }else await readWorkspace()
+ }catch{msg('同步设置失败，请刷新页面。')}
+})
+let workspace,sceneId=1,portrait,storage,presetId='',changing=false
+const sceneBy=id=>workspace.scenes.find(s=>s.id===id)
+const activeScene=()=>sceneBy(sceneId)
+const titleOf=s=>s.name||'场景'+('一二三四五六七八九十'[s.id-1]||s.id)
+const sceneTag=j=>sceneBy(j.sceneId)?.name||''
+const slotsOf=s=>[...s.person,...s.edit]
+const lookupSlot=k=>historyData.find(j=>j.slot===k&&!j.end)
+function local(key,value){
+ const write=arguments.length>1
+ return new Promise((resolve,reject)=>{
+  if(!storage)return reject(Error('浏览器存储不可用'))
+  const tx=storage.transaction('store',write?'readwrite':'readonly'),store=tx.objectStore('store')
+  const req=!write?store.get(key):value===undefined?store.delete(key):store.put(value,key)
+  tx.oncomplete=()=>resolve(req.result)
+  tx.onabort=()=>reject(Error('请检查浏览器存储空间'))
+ })
+}
+async function modify(action,args={}){
+ if(changing)return false
+ changing=true
+ try{
+  workspace=await api('workspace',JSON.stringify({action,id:sceneId,revision:workspace.revision,...args}))
+  notifyTabs(action)
+  return true
+ }catch(e){alert(e.message);return false}finally{changing=false}
+}
+function resetCopy(kind,pictures){
+ const route=kind==='person'&&pictures.length>3&&!happy(preferredRoute)?
+  {provider:'siray',model:'alibaba/happywan-video-edit-spicy-pro'}:preferredRoute
+ const group=kind==='edit'?editTypes[1]:happy(route)==='reference'?'全能参考':'person'
+ return {reset:true,state:{route,words:''},media:{sets:[[group,pictures]]}}
+}
+$('resetScene').onclick=async()=>{
+ const scene=activeScene(),kind=scene.kind,other=kind==='person'?'edit':'person'
+ const dialog=$('resetDialog'),cancel=$('resetCancel'),ok=$('resetConfirm'),info=$('resetInfo'),select=$('resetPhotos'),also=$('resetOther')
+ if(dialog.open||changing)return
+ const rev=workspace.revision
+ const cards=scene[kind].map(id=>panels.get(id))
+ const blocked=()=>slotsOf(scene).some(id=>lookupSlot(id)||panels.get(id)?.resetBusy())
+ const sources=cards.map(c=>c.resetPictures())
+ const label=k=>k==='person'?'人物替换':'AI 视频编辑'
+ $('resetScope').textContent=titleOf(scene)+' · '+label(kind)+'，当前 '+cards.length+' 张任务卡将重置为 3 张空闲卡。'
+ select.replaceChildren(new Option('分别保留前 3 张卡的参考图和顺序',''))
+ sources.forEach((photos,i)=>{
+  if(photos.length)select.add(new Option('三张卡统一使用任务 '+String(i+1).padStart(2,'0')+' 的参考图（'+photos.length+' 张）',String(i)))
+ })
+ if(!sources.slice(0,3).some(p=>p.length)&&select.options.length>1)select.selectedIndex=1
+ also.checked=false
+ $('resetOtherLabel').hidden=!scene[other].length
+ $('resetOtherText').textContent='同时清空「'+label(other)+'」的 '+scene[other].length+' 张任务卡及其草稿'
+ ok.disabled=blocked();cancel.disabled=false
+ info.textContent=ok.disabled?'场景内有任务正在执行、排队或读取素材，请稍后再试。':'重置后无法撤销。'
+ cancel.onclick=()=>dialog.close()
+ dialog.oncancel=e=>{if(cancel.disabled)e.preventDefault()}
+ dialog.showModal()
+ ok.onclick=async()=>{
+  if(ok.disabled)return
+  if(blocked()||rev!==workspace.revision){info.textContent='场景状态已变化，请关闭后重新检查。';ok.disabled=true;return}
+  ok.disabled=cancel.disabled=select.disabled=also.disabled=true
+  info.textContent='正在重置…'
+  try{
+   const oldIds=also.checked?slotsOf(scene):scene[kind]
+   const pending=Array.from({length:3},(_,i)=>{
+    const photos=select.value===''?sources[i]??sources[0]??(kind==='person'&&portrait?[null]:[]):sources[+select.value]
+    return resetCopy(kind,photos)
+   })
+   const next=await api('workspace',JSON.stringify({action:'reset',id:scene.id,kind,clearOther:also.checked,revision:rev}))
+   const ids=next.scenes.find(x=>x.id===scene.id)[kind]
+   if(ids.length!==3||ids.some(id=>oldIds.includes(id)))throw Error('服务版本不匹配，请刷新后重试。')
+   workspace=next
+   ids.forEach((id,i)=>copies.set(id,pending[i]))
+   showScene()
+   const written=await Promise.all(ids.map(id=>panels.get(id).ready))
+   const cleanup=await Promise.allSettled(oldIds.map(async id=>{
+    const p=panels.get(id)
+    if(p)return p.discardDraft()
+    localStorage.removeItem('card:'+id)
+    await local('card:'+id,undefined)
+   }))
+   notifyTabs('reset')
+   msg(written.some(x=>x!==true)?'已重置，但参考图未全部缓存，请检查本机存储空间。':cleanup.some(x=>x.status==='rejected')?'已重置，部分旧缓存清理失败。':'已重置为 3 张空闲任务卡，参考图已保留。')
+   dialog.close()
+  }catch(e){info.textContent='未能完成重置 · '+e.message}
+  finally{cancel.disabled=select.disabled=also.disabled=false}
+ }
+}
+function priorReason(jobs,id){
+ const records=jobs.filter(j=>j.slot===id&&j.state!=='已取消')
+ if(records.some(j=>!j.end))return '执行或排队中'
+ if(records.some(j=>j.state==='已完成'||j.raw))return '已生成'
+ if(records.length)return '已有提交记录，请单独核对'
+ return ''
+}
+function queueRow(label,info,amount){
+ const row=node($('queueList'),'div','')
+ node(row,'strong',label)
+ node(row,'span',info)
+ node(row,'b',amount)
+}
+const usd=n=>'$'+n.toFixed(4)
+$('startScene').onclick=async()=>{
+ const box=$('sceneQueue'),ok=$('queueConfirm'),cancel=$('queueCancel'),total=$('queueTotal'),note=$('queueNote')
+ if(box.open||!workspace)return
+ let busy=false,closed=false
+ const entries=[],skipped=[]
+ ok.disabled=true;ok.hidden=false;ok.textContent='确认并开始生成'
+ cancel.disabled=false;cancel.textContent='取消'
+ box.oncancel=e=>{if(busy)e.preventDefault();else closed=true}
+ cancel.onclick=()=>{closed=true;box.close()}
+ box.onclose=()=>{closed=true;ok.onclick=null;entries.length=0}
+ $('queueList').replaceChildren()
+ total.textContent='正在核对任务和费用…';note.textContent=''
+ $('queueScope').textContent=titleOf(activeScene())+' · 全部任务类型'
+ box.showModal()
+ try{
+  const [fresh,hist]=await Promise.all([api('workspace'),api('history')])
+  if(closed)return
+  if(fresh.revision!==workspace.revision)throw Error('工作区已变化，请刷新后重新核对。')
+  const scene=activeScene(),revision=workspace.revision,limit=workspace.limit
+  $('queueScope').textContent=titleOf(scene)+' · 正式生成 · 全部场景共用 '+limit+' 个并发位置'
+  const keys=new Map()
+  for(const kind of ['person','edit']){
+   for(const [index,id] of scene[kind].entries()){
+    if(closed)return
+    const label=(kind==='person'?'人物替换':'AI 视频编辑')+' '+String(index+1).padStart(2,'0')
+    try{
+     const reason=priorReason(hist.jobs,id)
+     if(reason)throw Error(reason)
+     if(!panels.has(id))setup(id,scene,kind,index)
+     const card=panels.get(id)
+     await card.ready
+     const entry=card.quote()
+     const provider=entry.routing.provider
+     if(!keys.has(provider))keys.set(provider,(await api('ready',null,entry.routing)).ready)
+     if(!keys.get(provider))throw Error(catalog[provider].name+' 密钥不可用')
+     if(closed)return
+     entry.form.set('batchRevision',revision)
+     entries.push({...entry,id,label,card})
+    }catch(e){skipped.push([label,e.message])}
+   }
+  }
+  if(closed)return
+  const sum=entries.reduce((n,x)=>n+x.cost,0)
+  total.textContent=entries.length+' 个任务 · 预计总费用 '+usd(sum)+'（约 ¥'+(sum*hist.rate).toFixed(2)+'）'
+  for(const x of entries)queueRow(x.label,x.name+' · '+routeName(x.routing)+' · '+x.quality+(x.link?' · 使用已填原片链接':'')+(x.sample?' · 默认报价估算':''),usd(x.cost))
+  if(skipped.length){
+   const group=node($('queueList'),'details','')
+   node(group,'summary','跳过 '+skipped.length+' 张卡片')
+   for(const [title,reason] of skipped)node(group,'div',title+' · '+reason)
+   group.open=!entries.length
+  }
+  note.textContent=entries.length?'确认后自动排队并付费生成，请保持创作页在前台。实际费用以供应商账单为准。':'没有可提交的任务。请查看跳过原因。'
+  ok.disabled=!entries.length
+  ok.onclick=async()=>{
+   if(busy||closed||!entries.length)return
+   busy=true;ok.disabled=true;cancel.disabled=true
+   let submitted=0
+   const issues=[]
+   try{
+    const [updated,history]=await Promise.all([api('workspace'),api('history')])
+    if(updated.revision!==revision)throw Error('工作区已变化，请重新确认。')
+    for(const x of entries){
+     const reason=priorReason(history.jobs,x.id)
+     if(reason){issues.push(x.label+' · '+reason);continue}
+     total.textContent='正在提交 '+x.label+' · 已入队 '+submitted+' / '+entries.length
+     try{
+      await x.card.enqueueQuote(x)
+      submitted++
+     }catch(e){issues.push(x.label+' · '+e.message);break}
+    }
+   }catch(e){issues.push(e.message)}
+   finally{
+    total.textContent='已提交 '+submitted+' / '+entries.length+' 个任务'
+    note.textContent=issues.length?issues.join('；')+'。未提交的任务不会自动重试，请核对进度。':'已按并发设置排队，可在各任务卡片查看进度。'
+    ok.hidden=true;cancel.disabled=false;cancel.textContent='关闭';busy=false
+    sync()
+   }
+  }
+ }catch(e){if(!closed)total.textContent='无法核对任务 · '+e.message}
+}
+function matches(j){
+ const choice=$('filter').value,query=$('search').value.trim().toLowerCase()
+ return (!choice||(choice==='none'?!sceneTag(j):String(j.sceneId)===choice))&&[sceneTag(j),j.name,routeName(routeOf(j))].join(' ').toLowerCase().includes(query)
+}
+function refreshTasks(x){
+ const busy=x.jobs.filter(j=>!j.end),queued=busy.filter(j=>j.waiting).length
+ for(const b of $('types').children){
+  const n=busy.filter(j=>activeScene()[b.dataset.kind].includes(j.slot)).length
+  b.textContent=(b.dataset.kind==='person'?'人物替换':'AI 视频编辑')+(n?' · '+n:'')
+ }
+ $('load').textContent='执行中 '+(busy.length-queued)+' / '+workspace.limit+(queued?'　排队 '+queued:'')
+ for(const s of workspace.scenes){
+  const count=busy.filter(j=>slotsOf(s).includes(j.slot)).length
+  const badge=$('running'+s.id)
+  if(badge)badge.textContent=count?count+' 进行中':''
+ }
+ panels.forEach((p,k)=>p.draw(lookupSlot(k),x))
+}
+function destination(j){
+ const s=sceneBy(j.sceneId)||activeScene(),kind=j.sceneKind||s.kind
+ const slots=s[kind]
+ const slot=[j.slot,...slots].find(n=>slots.includes(n)&&!lookupSlot(n)&&!panels.get(n)?.busy())
+ if(slot==null)throw Error('请先在「'+titleOf(s)+'」新增空闲任务卡片。')
+ return slot
+}
+async function focusJob(j,recover=false){
+ const s=sceneBy(j.sceneId)||activeScene(),k=j.sceneKind||s.kind
+ if(videoPage){
+  videoPage=false
+  history.replaceState(null,'',location.pathname)
+  navigation()
+ }
+ sceneId=s.id
+ if(s.kind!==k&&!await modify('kind',{kind:k}))return
+ showScene()
+ const slot=recover?destination(j):historyData.find(x=>x.parent===j.id||x.continuedFrom===j.id||x.id===j.id)?.slot
+ const card=panels.get(slot)
+ if(recover&&card)card.recover(j.task)
+ ;(card?.root||$('desk')).scrollIntoView({block:'start',behavior:'smooth'})
+}
+function rename(s){
+ sceneId=s.id;showScene()
+ $('sceneName').value=s.name;$('rename').showModal();$('sceneName').select()
+}
+function updateFilters(){
+ const previous=$('filter').value
+ $('filter').replaceChildren(new Option('全部场景',''),...workspace.scenes.filter(s=>s.name).map(s=>new Option(s.name,s.id)),new Option('未打标签','none'))
+ $('filter').value=previous
+ if($('filter').selectedIndex<0)$('filter').value=''
+}
+function showScene(){
+ updateFilters()
+ $('presets').href='#presets-'+activeScene().kind
+ const s=activeScene(),kind=s.kind
+ try{localStorage.setItem('studio:scene',sceneId)}catch{}
+ $('scenes').replaceChildren()
+ for(const item of workspace.scenes){
+  const row=node($('scenes'),'div','');row.className='scene'+(item.id===s.id?' active':'')
+  const open=node(row,'button','')
+  node(open,'span',titleOf(item));node(open,'small','').id='running'+item.id
+  open.onclick=()=>{if(item.id===sceneId)rename(item);else{sceneId=item.id;showScene()}}
+  const pen=node(row,'button','✎');pen.title='重命名场景';pen.onclick=()=>rename(item)
+ }
+ $('renameScene').textContent=titleOf(s)+'  ✎'
+ for(const b of $('types').children)b.setAttribute('aria-pressed',String(b.dataset.kind===kind))
+ const grid=$('panels')
+ for(const [id,p] of panels)if(!s[kind].includes(id))p.root.remove()
+ s[kind].forEach((id,i)=>{
+  if(!panels.has(id))setup(id,s,kind,i)
+  const p=panels.get(id)
+  p.title(i);p.chips();grid.append(p.root)
+ })
+ if(!s[kind].length&&!grid.querySelector('.empty'))node(grid,'p','点击「新增任务」开始创作。').className='empty'
+ if(s[kind].length)grid.querySelector('.empty')?.remove()
+ if(latest)sync()
+}
+$('addScene').onclick=async()=>{if(await modify('scene')){sceneId=workspace.serial;showScene()}}
+$('renameScene').onclick=()=>rename(activeScene())
+$('saveName').onclick=async()=>{
+ if(await modify('rename',{name:$('sceneName').value})){$('rename').close();showScene()}
+}
+$('sceneName').onkeydown=e=>{if(e.key==='Enter')$('saveName').click()}
+for(const b of $('types').children)b.onclick=async()=>{
+ if(activeScene().kind!==b.dataset.kind&&await modify('kind',{kind:b.dataset.kind}))showScene()
+}
+$('addCard').onclick=async()=>{
+ if(await modify('add')){showScene();$('panels').lastElementChild.scrollIntoView({block:'nearest'})}
+}
+$('newResults').onclick=()=>{page=1;sync();$('videos').scrollIntoView({block:'start'})}
+$('toVideos').onclick=()=>$('videos').scrollIntoView({behavior:'smooth'})
+$('search').oninput=$('filter').onchange=()=>{page=1;if(latest)sync()}
+for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close()
+function openKey(r){activateProvider(r);$('dlg').showModal()}
+$('limitCount').onchange=async e=>{
+ await modify('limit',{limit:+e.target.value})
+ e.target.value=workspace.limit
+ if(latest)refreshTasks(latest)
+}
+$('config').onclick=()=>{$('limitCount').value=workspace.limit;$('options').showModal();refreshBalance()}
+const presetLabels={person:'人物替换',edit:'AI 视频编辑'}
+const presetCategory=item=>item.category||'person'
+function displayPreset(p,kind=activeScene().kind){
+ presetId=p?.uid||''
+ $('presetHeading').textContent=p?'编辑提示词':'新建提示词'
+ $('presetCategory').value=p?presetCategory(p):kind
+ $('titleWord').value=p?.name||'';$('bodyWord').value=p?.text||''
+ $('libInfo').textContent='预设仅保存在本机'
+ $('forget').hidden=!p
+ $('savedWords').replaceChildren()
+ for(const [key,label] of Object.entries(presetLabels)){
+  const group=node($('savedWords'),'div','')
+  group.className='chips'
+  node(group,'strong',label)
+  const items=workspace.presets.filter(item=>presetCategory(item)===key)
+  for(const item of items){
+   const b=node(group,'button',item.name)
+   b.setAttribute('aria-pressed',String(item.uid===presetId))
+   b.onclick=()=>displayPreset(item)
+  }
+  if(!items.length)node(group,'span','暂无预设')
+ }
+}
+
+$('newPreset').onclick=()=>{displayPreset(undefined,$('presetCategory').value);$('titleWord').focus()}
+$('savePreset').onclick=async()=>{
+ const name=$('titleWord').value.trim(),category=$('presetCategory').value
+ if(await modify('preset',{uid:presetId,name,category,text:$('bodyWord').value})){
+  displayPreset(workspace.presets.find(p=>p.name===name&&presetCategory(p)===category))
+  $('libInfo').textContent='已保存至'+presetLabels[category]
+  panels.forEach(p=>p.chips())
+ }
+}
+$('forget').onclick=async()=>{
+ if(confirm('删除这个预设？已填入任务的内容不变。')&&await modify('forget',{uid:presetId})){
+  displayPreset();panels.forEach(p=>p.chips())
+ }
+}
+let gallery={items:[],selected:null},galleryRevision=0
+const pictureId=()=>Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+async function originalPhoto(){return get('photo')}
+async function photoBytes(file){
+ return file?{bytes:await file.arrayBuffer(),type:file.type,lastModified:file.lastModified||Date.now()}:null
+}
+async function updateGallery(change,seed){
+ if(!storage)throw Error('本机存储不可用')
+ const updated=await new Promise((resolve,reject)=>{
+  const tx=storage.transaction('store','readwrite'),store=tx.objectStore('store')
+  const req=store.get('gallery'),legacy=store.get('portrait')
+  let data,problem
+  legacy.onsuccess=()=>{
+   try{
+    data=req.result
+    if(!data){
+     const pic=seed
+     data={items:[],selected:null,version:0}
+     if(pic){
+      const item={id:pictureId(),name:legacy.result?'原参考图':'原参考图',mac:!legacy.result,file:pic}
+      data.items.push(item);data.selected=item.id
+     }
+    }
+    if(change)change(data)
+    if(change||!req.result){
+     data.version++
+     store.put(data,'gallery')
+
+    }
+   }catch(e){problem=e;tx.abort()}
+  }
+  tx.oncomplete=()=>resolve(data)
+  tx.onabort=()=>reject(problem||Error('图库保存失败，请检查本机存储空间。'))
+ })
+ applyGallery(updated)
+ if(change)notifyTabs('photo')
+}
+function galleryFile(item){
+ const type=item.file.type
+ return new File([item.file.bytes||item.file],item.name+'.'+(type.split('/')[1]||'jpg'),{type})
+}
+function applyGallery(data){
+ if(!data||data.version<galleryRevision)return
+ const changed=data.selected!==gallery.selected||data.items.find(i=>i.id===data.selected)?.file.lastModified!==gallery.items.find(i=>i.id===gallery.selected)?.file.lastModified
+ gallery=data;galleryRevision=data.version
+ const item=data.items.find(x=>x.id===data.selected)
+ portrait=item?galleryFile(item):null
+ if(videoPage)renderGallery()
+ if(changed)panels.forEach(p=>p.refreshPortrait())
+}
+async function initGallery(){
+ const data=await local('gallery')
+ if(data)return applyGallery(data)
+ const legacy=await local('portrait')
+ const seed=await photoBytes(legacy===undefined?await originalPhoto():legacy)
+ await updateGallery(null,seed)
+}
+const photoMessage=s=>$('photoInfo').textContent=s
+function galleryAction(change,message){
+ return updateGallery(change).then(()=>photoMessage(message)).catch(e=>photoMessage(e.message))
+}
+function picture(parent,item){
+ const img=node(parent,'img','')
+ img.alt=item.name;img.src=URL.createObjectURL(galleryFile(item))
+}
+function clearPictures(box){
+ for(const img of box.querySelectorAll('img'))URL.revokeObjectURL(img.src)
+ box.replaceChildren()
+}
+function renderGallery(){
+ const list=$('photoList')
+ clearPictures(list)
+ $('unset').disabled=!gallery.selected
+ $('photoCount').textContent=gallery.items.length+' 张'
+ if(!gallery.items.length)node(list,'small','上传照片后，可在任务中直接选用。')
+ for(const item of gallery.items){
+  const tile=node(list,'div',''),active=item.id===gallery.selected
+  tile.className='galleryTile'+(active?' selected':'')
+  picture(tile,item)
+  const name=node(tile,'button',item.name+' ✎')
+  name.className='pictureName';name.title='重命名 '+item.name
+  name.onclick=()=>{
+   const value=prompt('参考图名称',item.name)?.trim()
+   if(!value||value===item.name)return
+   if(value.length>60)return photoMessage('名称最多 60 个字。')
+   galleryAction(data=>{findPicture(data,item.id).name=value},'已重命名')
+  }
+  const controls=node(tile,'div','');controls.className='row'
+  const select=node(controls,'button',active?'✓ 默认图':'设为默认')
+  select.disabled=active
+  select.onclick=()=>galleryAction(data=>{findPicture(data,item.id);data.selected=item.id},'已设为人物替换默认参考图')
+  const remove=node(controls,'button','删除');remove.className='danger'
+  remove.onclick=()=>{
+   if(!confirm('删除「'+item.name+'」？如它是默认图，将同时取消默认。'))return
+   galleryAction(data=>{
+    data.items=data.items.filter(x=>x.id!==item.id)
+    if(data.selected===item.id)data.selected=null
+   },'已删除')
+  }
+ }
+}
+function findPicture(data,id){
+ const item=data.items.find(x=>x.id===id)
+ if(!item)throw Error('图片已被删除，请刷新图库。')
+ return item
+}
+async function validatePhoto(file){
+ if(file.size>1e7)throw Error('每张图片不能超过 10 MB')
+ if(/hei[cf]/i.test(file.type)||/\.hei[cf]$/i.test(file.name)){
+  file=await jpeg(file)
+ }
+ if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>1e7)throw Error('请选择 10 MB 以内的 JPG、PNG、WebP 或 HEIC 图片')
+ const img=new Image();img.src=URL.createObjectURL(file)
+ try{await img.decode()}catch{throw Error('无法读取图片')}finally{URL.revokeObjectURL(img.src)}
+ return file
+}
+async function uploadPictures(files){
+ const items=[],errors=[]
+ $('pickPhoto').disabled=true
+ try{
+  for(const f of files){
+   try{
+    const name=f.name.replace(/\.[^.]+$/,'').trim().slice(0,60)||'参考图'
+    items.push({id:pictureId(),name,file:await photoBytes(await validatePhoto(f))})
+   }catch(e){errors.push(f.name+' · '+e.message)}
+  }
+  if(items.length)await updateGallery(data=>data.items.push(...items))
+  photoMessage(['已添加 '+items.length+' 张',...errors].join('，'))
+ }catch(e){photoMessage(e.message)}finally{$('pickPhoto').disabled=false}
+}
+$('pickPhoto').onclick=()=>$('defaultFile').click()
+$('defaultFile').onchange=e=>{const files=[...e.target.files];e.target.value='';uploadPictures(files)}
+$('unset').onclick=()=>galleryAction(data=>{data.selected=null},'已取消默认参考图')
+async function appendScenePictures(scene,files){
+ const results=[]
+ for(const kind of ['person','edit']){
+  for(const [i,id] of scene[kind].entries()){
+   const label=(kind==='person'?'人物替换':'AI 视频编辑')+' '+String(i+1).padStart(2,'0')
+   try{
+    if(lookupSlot(id)){results.push([label,'执行或排队中']);continue}
+    if(!panels.has(id))setup(id,scene,kind,i)
+    const card=panels.get(id)
+    await card.ready
+    results.push([label,await card.appendPictures(files)])
+   }catch{results.push([label,'素材读取失败'])}
+  }
+ }
+ const skipped=results.filter(([,reason])=>reason)
+ return '已添加到 '+(results.length-skipped.length)+' / '+results.length+' 个任务'+
+  (skipped.length?'。未完成 '+skipped.map(([label,reason])=>label+'（'+reason+'）').join('、'):'')
+}
+async function choosePictures(room,accept,report){
+ const scene=activeScene(),all=$('applyScene')
+ $('sceneScope').textContent=titleOf(scene)+' · 人物替换 '+scene.person.length+' 个，AI 视频编辑 '+scene.edit.length+' 个。批量追加会跳过执行中、排队中或名额不足的任务。'
+
+ const box=$('galleryPicker'),grid=$('pickerGrid'),ok=$('applyPictures'),chosen=[]
+ const current=await local('gallery')
+ applyGallery(current)
+ clearPictures(grid)
+ function refresh(){
+  all.disabled=ok.disabled=!chosen.length
+  $('pickerCount').textContent='已选 '+chosen.length+' / '+room
+  for(const [i,b] of [...grid.children].entries()){
+   const pos=chosen.indexOf(items[i])
+   b.setAttribute('aria-pressed',String(pos>=0))
+   b.disabled=pos<0&&chosen.length>=room
+   b.lastChild.textContent=(pos>=0?(pos+1)+' · ':'')+items[i].name
+  }
+ }
+ const items=gallery.items
+ for(const item of items){
+  const b=node(grid,'button','')
+  picture(b,item);node(b,'span',item.name)
+  b.onclick=()=>{
+   const i=chosen.indexOf(item)
+   if(i>=0)chosen.splice(i,1);else chosen.push(item)
+   refresh()
+  }
+ }
+ refresh()
+ if(!items.length)node(grid,'small','图库为空，请先在「我的素材」中上传参考图。')
+ ok.onclick=()=>{box.close();accept(chosen.map(galleryFile))}
+ all.onclick=async()=>{
+  if(!chosen.length||all.disabled)return
+  const files=chosen.map(galleryFile)
+  all.disabled=ok.disabled=true
+  const close=box.querySelector('[data-close]')
+  close.disabled=true
+  box.oncancel=e=>e.preventDefault()
+  grid.inert=true
+  all.textContent='正在添加…'
+  try{report(await appendScenePictures(scene,files))}
+  finally{
+   grid.inert=false;close.disabled=false;box.oncancel=null
+   all.textContent='添加到该场景全部任务'
+   box.close()
+  }
+ }
+ box.onclose=()=>{clearPictures(grid);ok.onclick=all.onclick=null}
+ box.showModal()
+}
+async function boot(){
+ workspace=await api('workspace')
+ if(presetPage)return displayPreset(workspace.presets.find(p=>presetCategory(p)===presetKind),presetKind)
+ try{
+  const id=+localStorage.getItem('studio:scene')
+  if(sceneBy(id))sceneId=id
+  storage=db
+  await initGallery()
+ }catch{msg('本地草稿或默认图片暂不可用，请检查浏览器存储权限。')}
+ if(videoPage){updateFilters();await sync();return}
+ await sync();showScene()
+ refreshBalance()
+}
+
+await boot()
+if(!presetPage){
+ if(!videoPage)await resume()
+ setInterval(()=>{if(!document.hidden)sync().then(()=>{if(!videoPage)drain(true)})},3000)
+ setInterval(()=>{if(!document.hidden&&!videoPage)refreshBalance()},60000)
+ document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden){readWorkspace().then(sync).catch(e=>msg(e.message));if(!videoPage)refreshBalance()}
+ })
+}
 
 })().catch(e=>{document.getElementById('status').textContent='初始化失败，请检查浏览器存储权限。'+e.message})

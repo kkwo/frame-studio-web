@@ -43,22 +43,63 @@ const catalog={
       "alibaba/wan-3.0-ref2v-spicy": {
         "name": "Wan 3.0 Ref2V Spicy · 标准版",
         "prices": {
-          "480P": 0.045,
-          "720P": 0.09,
-          "1080P": 0.18
+          "480P": 0.067,
+          "720P": 0.1345,
+          "1080P": 0.2685
         },
         "inputCap": 5,
-        "service": "ref2v"
+        "service": "ref2v",
+        "promo": {
+          "480P": 0.0405,
+          "720P": 0.0805,
+          "1080P": 0.161
+        },
+        "expires": "2027-01-05T00:00:00Z"
       },
       "alibaba/wan-3.0-ref2v-prime-spicy": {
         "name": "Wan 3.0 Ref2V Spicy · Prime",
+        "prices": {
+          "480P": 0.075,
+          "720P": 0.15,
+          "1080P": 0.3
+        },
+        "inputCap": 5,
+        "service": "ref2v",
+        "promo": {
+          "480P": 0.0525,
+          "720P": 0.105,
+          "1080P": 0.21
+        },
+        "expires": "2027-01-05T00:00:00Z"
+      },
+      "alibaba/happywan-video-edit-spicy-pro": {
+        "name": "HappyWan Video Edit Spicy · AI 视频编辑",
+        "service": "ref2v",
+        "happy": "edit",
+        "headline": true,
+        "prices": {
+          "default": 0.06
+        },
+        "promo": {
+          "default": 0.057
+        },
+        "expires": "2027-01-05T00:00:00Z"
+      },
+      "alibaba/happywan-reference-to-video-spicy-pro": {
+        "name": "HappyWan Ref2V Spicy · 全能参考",
+        "service": "ref2v",
+        "happy": "reference",
         "prices": {
           "480P": 0.06,
           "720P": 0.12,
           "1080P": 0.24
         },
-        "inputCap": 5,
-        "service": "ref2v"
+        "promo": {
+          "480P": 0.057,
+          "720P": 0.114,
+          "1080P": 0.228
+        },
+        "expires": "2027-01-05T00:00:00Z"
       }
     }
   },
@@ -121,8 +162,13 @@ const current=()=>({provider:providerBox.value,model:modelBox.value})
 const spec=r=>catalog[r.provider].models[r.model]
 const sameRoute=(a,b)=>a.provider===b.provider&&a.model===b.model
 const routeName=r=>catalog[r.provider].name+' · '+spec(r).name
-const billed=(seconds,r=current())=>r.provider==="gengen"?seconds:Math.min(catalog[r.provider].adapter==='siray'?Math.ceil(seconds):Math.round(seconds),spec(r).inputCap)
-const estimate=(i,o,q,r=current())=>(billed(i,r)+Math.round(o))*spec(r).prices[q]
+const happy=(r=current())=>spec(r).happy
+const editing=(r=current())=>happy(r)==='edit'
+const qualities=['480P','720P','1080P']
+const rates=m=>m.live&&Date.now()<m.until?m.live:Date.now()<Date.parse(m.expires)?m.promo:m.prices
+const unitPrice=(r,q)=>rates(spec(r))[q]??rates(spec(r)).default
+const billed=(seconds,r=current())=>happy(r)||r.provider==="gengen"?seconds:Math.min(r.provider==="siray"?seconds:Math.round(seconds),spec(r).inputCap)
+const estimate=(i,o,q,r=current())=>(billed(i,r)+(editing(r)?o:Math.round(o)))*unitPrice(r,q)
 for(const [id,p] of Object.entries(catalog))if(serviceModels(p).length)providerBox.add(new Option(p.name,id))
 function loadModels(){
  const p=catalog[providerBox.value]
@@ -134,7 +180,7 @@ function loadModels(){
 function describeModel(){
  const r=current(),m=spec(r)
  modelBox.title=(m.apiModel||r.model)+(m.mode?' · mode='+m.mode:'')
- document.getElementById('pricing').textContent=Object.entries(m.prices).map(([q,v])=>q+' $'+v+'/秒').join(' · ')+(r.provider==='gengen'?' · 按实测输入与输出总时长计费 · 素材链接 24 小时有效':catalog[r.provider].adapter==='siray'?' · 参考最多计费 '+m.inputCap+' 秒 · 输入不足整秒按进位预估':' · 输入与输出合计计费')
+ document.getElementById('pricing').textContent=(m.expires?(Date.now()<Date.parse(m.expires)?'活动至 2027/1/4 UTC · ':'活动已结束 · ')+(rates(m)===m.live?'官方接口 · ':'本地参考 · '):'')+Object.entries(rates(m)).map(([q,v])=>(q==='default'?'默认':q)+' $'+v+'/秒').join(' · ')+ (happy(r)?' · 输入与输出合计计费'+(rates(m).default?' · 分档价未公布，默认价仅作示例':''):r.provider==='gengen'?' · 按实测输入与输出总时长计费 · 素材链接 24 小时有效':catalog[r.provider].adapter==='siray'?' · 参考最多计费 '+m.inputCap+' 秒':' · 输入与输出合计计费')
  window.dispatchEvent(new Event('modelchange'))
 }
 // Only explicit editor choices change the default. Legacy jobs still use routeOf().
@@ -156,7 +202,7 @@ describeModel()
 modelBox.onchange=()=>{describeModel();rememberModel()}
 
 function syncQuality(box){
- const options=Object.keys(spec(current()).prices)
+ const options=editing()?qualities:Object.keys(spec(current()).prices)
  const previous=box.value
  if([...box.options].map(o=>o.value).join()!==options.join()){
   box.replaceChildren(...options.map(q=>new Option(q,q)))
@@ -188,12 +234,12 @@ async function packFile(file){
  return {bytes:await file.arrayBuffer(),type:file.type,name:file.name||'clip.mp4'}
 }
 async function packSource(source){
- return {...source,clip:await packFile(source.clip),images:await Promise.all((source.images||[]).map(packFile))}
+ return {...source,clip:source.clip&&await packFile(source.clip),extra:await Promise.all((source.extra||[]).map(packFile)),audios:await Promise.all((source.audios||[]).map(packFile)),images:await Promise.all((source.images||[]).map(packFile))}
 }
 function unpack(f){return f?.bytes instanceof ArrayBuffer?new File([f.bytes],f.name,{type:f.type}):f}
 async function get(k){
  const v=await transaction(s=>s.get(k))
- if(k.startsWith('src:')&&v){v.clip=unpack(v.clip);v.images=(v.images||[]).map(unpack)}
+ if(k.startsWith('src:')&&v){v.clip=unpack(v.clip);v.extra=(v.extra||[]).map(unpack);v.audios=(v.audios||[]).map(unpack);v.images=(v.images||[]).map(unpack)}
  return unpack(v)
 }
 async function put(k,v){
@@ -310,7 +356,7 @@ function inspect(file){
 let mediaQueue=Promise.resolve(),runtime
 async function components(){
  const load=async n=>{const r=await fetch('./'+n,{credentials:'omit',redirect:'error'});if(!r.ok)throw Error('请重新载入视频组件');return r}
- const [a,b]=await Promise.all([load('engine.js'),fetch('https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm',{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',integrity:'sha256-n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c='})])
+ const [a,b]=await Promise.all([load('engine.js?v=20261222a'),fetch('https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm',{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',integrity:'sha256-n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c='})])
  if(!b.ok)throw Error('视频组件下载失败，请检查网络。')
  const wasm=new Uint8Array(await b.arrayBuffer())
  if(btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',wasm))))!=='n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c=')throw Error('视频组件完整性检查失败，已停止处理。')
@@ -452,16 +498,17 @@ const adapters={
    })
   },
   async submit(r,token,p){
-   const body={model:p.model,prompt:p.prompt,size:p.resolution.toLowerCase(),duration:p.duration,
+   const body=happy(r)?happyBody(r,p):{model:p.model,prompt:p.prompt,size:p.resolution.toLowerCase(),duration:p.duration,
     aspect_ratio:p.ratio,audio_enable:true,prompt_expansion_enable:false,videos:p.reference_video_urls,images:p.reference_image_urls}
    const result=await cloud(endpoint,body,token,r)
    return {taskId:result.task_id}
   },
   async query(r,token,id){
    const d=await cloud(endpoint+'/'+encodeURIComponent(id),null,token,r)
+   if(d.model&&d.model!==r.model)throw Error('任务模型不一致，请切换至原模型')
    const state={SUCCESS:'completed',FAILURE:'failed',IN_PROGRESS:'running',NOT_START:'queued',QUEUED:'queued',SUBMITTED:'queued'}[d.status]
    if(!state)throw Error('无法识别任务状态')
-   return {state,resultUrls:d.outputs,failMsg:d.fail_reason,failCode:d.fail_code,costTime:d.finish_time>d.start_time?(d.finish_time-d.start_time)*1000:0}
+   return {state,cost:d.cost_usd,usage:d.usage,resultUrls:d.outputs,failMsg:d.fail_reason,failCode:d.fail_code,costTime:d.finish_time>d.start_time?(d.finish_time-d.start_time)*1000:0}
   },
   accepts:host=>host.endsWith('.siray.ai')
  }
@@ -486,6 +533,7 @@ async function cloud(route,body,token=key,r=current()){
  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),120000)
  try{
   const res=await fetch(catalog[r.provider].base+route,{method:body?'POST':'GET',headers,body,signal:ac.signal,redirect:'error',credentials:'omit'})
+  if(r.provider==='siray'&&[401,402,413,429].includes(res.status))throw Object.assign(Error(({401:'请核对 Siray 密钥',402:'余额不足，请核对平台余额',413:'素材过大，请缩小视频或改用已有链接',429:'请求过于频繁，请稍后查询'})[res.status]),{rejected:true})
   const json=await res.json()
   if(r.provider==='gengen'){
    if(!res.ok)throw Object.assign(Error(String(json.error?.message||json.message||'GENGEN 请求失败 '+res.status).replaceAll(token,'***').slice(0,180)),{rejected:res.status>=400&&res.status<500&&res.status!==408})
@@ -495,6 +543,14 @@ async function cloud(route,body,token=key,r=current()){
   if(res.ok&&siraySubmit&&json.task_id)return {task_id:json.task_id}
   if(!res.ok||!json.data)throw Object.assign(Error(String(json.error?.message||json.msg||json.message||'平台请求失败 '+res.status).replaceAll(token,'***').slice(0,180)),{rejected:siraySubmit?(res.status>=400&&res.status<500&&res.status!==408)||!!json.fail_code:res.status<500})
   return json.data
+ }catch(e){
+  if(r.provider==='siray'&&(e.name==='AbortError'||e instanceof TypeError))throw Error('网络中断或跨域受限，请检查连接')
+  if(happy(r)&&e.rejected){
+   if(/moderation|sensitive|policy|审核/i.test(e.message))e.message='审核拒绝，请核对素材及指令'
+   else if(/insufficient|balance|credit/i.test(e.message))e.message='余额不足，请核对平台余额'
+   else if(/video|base64|url|format/i.test(e.message))e.message='素材格式或链接被拒绝，请检查编码或使用已有 HTTPS 链接。'
+  }
+  throw e
  }finally{clearTimeout(timer)}
 }
 async function upload(file,label,j,token){
@@ -536,6 +592,7 @@ async function createJob(fields,source){
  if(!key)throw Error('请先设置 API 密钥')
  const j={...current(),id:uid(),task:'',created:now(),state:'等待中',start:now(),end:null,cached:!!source,...fields}
  j.slot=free(j.slot)
+ if(!j.task&&happy(routeOf(j))){j.unit=unitPrice(routeOf(j),j.quality);j.headline=!!rates(spec(routeOf(j))).default}
  if(!j.task)j.estimate=estimate(j.inputSeconds,j.seconds,j.quality,routeOf(j))
  jobs.unshift(j)
  try{if(source)source=await packSource(source);await transaction(s=>{s.put(j,'job:'+j.id);if(source)s.put(source,'src:'+j.id)},true)}
@@ -607,21 +664,31 @@ async function saveLocal(j,file,mix){
  converting.add(j.id)
  try{
   const info=await inspect(file)
-  if(j.seconds&&Math.abs(info.d-Math.round(j.seconds))>1.1)throw Error('视频时长不匹配，请选择这条任务下载的成片。')
+  const hw=happy(routeOf(j))
+  if(j.seconds&&Math.abs(info.d-(hw?j.seconds:Math.round(j.seconds)))>1.1)throw Error('视频时长不匹配，请选择这条任务下载的成片。')
   const duration=j.seconds||info.d
   let result=file,note='已保存到本机 · 云端音轨'
-  if(mix){
+  if(j.audioMode==='mute'){
+   const processed=await processVideo('mute',[file],info.d)
+   result=processed.file;note=processed.note
+   await inspect(result)
+  }else if(mix){
    const source=await get('src:'+j.id)
    if(!source?.clip)throw Error('本机没有原始素材，无法合成。')
-   const processed=await processVideo(j.continuedFrom?'join':'mix',[source.clip,file],duration,j.inputSeconds||duration)
+   const processed=await processVideo(j.continuedFrom?'join':hw?'original':'mix',[source.clip,file],duration,hw?(j.sourceSeconds||duration):j.inputSeconds||duration)
    result=processed.file;note=processed.note||'已在本机合成原声'
    await inspect(result)
   }
   const bytes=await packFile(result)
   if(find(j.id)!==j)return
   const done={...j,localCopy:true,seconds:duration,audioNote:note}
+  if(hw){
+   done.actualOutput=info.d
+   if(j.unit&&!j.billable)done.estimate=(j.inputSeconds+info.d)*j.unit
+   delete done.localPending
+  }
   await transaction(s=>{s.put(bytes,'out:'+j.id);s.put(done,'job:'+j.id)},true)
-  Object.assign(j,done)
+  delete j.localPending;Object.assign(j,done)
   if(urls.has(j.id))URL.revokeObjectURL(urls.get(j.id))
   urls.set(j.id,URL.createObjectURL(result))
   if(cacheId===j.id)cacheId=''
@@ -666,11 +733,17 @@ async function executeJob(j){
   await stage(j,'上传素材')
   const images=[]
   for(const image of files.images)images.push(await service.media(image,'照片 '+(images.length+1)+'/'+files.images.length,j,token))
-  const url=await service.media(clip,more?'成片末 2 秒':'参考视频',j,token)
+  const url=files.link||(clip?await service.media(clip,more?'成片末 2 秒':'参考视频',j,token):null)
   const audio=more||j.inputSeconds<j.seconds
   const payload={model:r.model,prompt:files.prompt,resolution:j.quality,duration:Math.round(j.seconds),ratio:files.ratio,audio,prompt_extend:false,reference_video_urls:[url]}
   if(!more)payload.reference_image_urls=images
-  if(audio&&!more)payload.prompt+='\nContinue the original audio naturally after '+j.inputSeconds+' seconds, matching ambience, rhythm and voice. No new dialogue.'
+  if(happy(r)){
+   payload.audio=j.audioMode==='ai'
+   payload.reference_video_urls=url?[url]:[]
+   payload.audios=[]
+   for(const file of files.extra||[])payload.reference_video_urls.push(await service.media(file,'参考视频',j,token))
+   for(const file of files.audios||[])payload.audios.push(await service.media(file,'参考音频',j,token))
+  }else if(audio&&!more)payload.prompt+='\nContinue the original audio naturally after '+j.inputSeconds+' seconds, matching ambience, rhythm and voice. No new dialogue.'
   if(keys[r.provider]!==token)throw Error('密钥已更改，任务未提交')
   await stage(j,'提交生成')
   const result=await service.submit(r,token,payload)
@@ -698,6 +771,23 @@ async function executeJob(j){
      if(Number.isFinite(data.usage.billableSeconds))j.estimate=price*data.usage.billableSeconds
      if(!j.seconds)j.seconds=+data.usage.outputDurationSeconds||0
     }
+   }
+   if(happy(r)){
+    if(Number.isFinite(data.cost)&&data.cost>=0)j.cost=data.cost
+    if(j.unit&&Number.isFinite(data.usage?.billable_seconds)&&data.usage.billable_seconds>0){
+     j.billable=data.usage.billable_seconds;j.estimate=j.billable*j.unit
+    }
+    const local=j.audioMode&&j.audioMode!=='ai'
+    if(local)j.localPending='本机音轨尚未处理完成。若自动处理未完成，请导入云端成片。'
+    await finishOnline(j,url)
+    if(local){
+     try{
+      const media=await fetchMedia(j.cloudUrl,service)
+      if(!j.localCopy&&find(j.id)===j)await saveLocal(j,media,j.audioMode==='original')
+     }
+     catch{if(find(j.id)===j&&!j.localCopy)await update(j,{localPending:'尚未处理音轨。请打开云端视频存到文件，再导入成片。无需重新付费。'})}
+    }
+    return
    }
    if(service.online)return await finishOnline(j,url)
    await stage(j,'下载成片')
@@ -730,7 +820,7 @@ async function launch(j){
  try{await executeJob(j)}
  catch(e){
   const uncertain=j.state==='提交生成'&&!j.task&&!e.rejected
-  const state=uncertain?'提交结果未知':({'上传素材':'上传失败','提交生成':'提交失败','下载成片':j.manual?'云端已完成 · 待导入':'下载失败','合成原声':'合成失败','云端生成':'查询中断'}[j.state]||'准备失败')
+  const state=uncertain?'提交结果未知':/审核拒绝/.test(e.message)?'审核拒绝':({'上传素材':'上传失败','提交生成':'提交失败','下载成片':j.manual?'云端已完成 · 待导入':'下载失败','合成原声':'合成失败','云端生成':'查询中断'}[j.state]||'准备失败')
   await update(j,{state,end:now(),uncertain,error:String(e.message)+(uncertain?' · 请先核对平台记录，避免重复付费。':'')})
  }finally{live.delete(j.id);if(j.task)settle(j);sync()}
 }
@@ -773,12 +863,288 @@ async function api(route,body){
   return createJob({...routeOf(parent),slot:obj.slot,parent:obj.id,name:parent.name,quality:parent.quality,seconds:parent.fullSeconds,inputSeconds:parent.fullInput,sourceSeconds:parent.sourceSeconds},source)
  }
  if(route==='continue'){
+  if(happy(routeOf(parent)))throw Error('此模型不支持续拍')
   const clip=await get('out:'+obj.id),prompt=obj.prompt.trim()||defaults.more
   if(!prompt)throw Error('请输入续拍提示词。')
   if(!clip||jobs.some(x=>!x.end&&x.continuedFrom===obj.id))throw Error('成片不可用或正在续拍')
   return createJob({...routeOf(parent),slot:obj.slot,continuedFrom:obj.id,quality:parent.quality||'480P',seconds:obj.duration,inputSeconds:2,totalSeconds:+((parent.totalSeconds||parent.seconds)+obj.duration).toFixed(3),name:'续拍 · '+parent.name.replace(/^续拍 · /,'')},{clip,prompt,ratio:'adaptive',images:[]})
  }
  throw Error('未知操作')
+}
+
+// Siray routes have different media contracts. Never forward Wan 3 controls.
+function happyBody(r,p){
+ const body={model:r.model,prompt:p.prompt,size:p.resolution.toLowerCase(),audio_enable:p.audio}
+ const videos=p.reference_video_urls,images=p.reference_image_urls||[]
+ if(images.length>7||videos.length>10||p.audios.length>10)throw Error('参考素材数量超限')
+ if(images.length)body.images=images
+ if(p.audios.length)body.audios=p.audios
+ if(editing(r)){
+  if(videos.length!==1)throw Error('编辑需要一条原视频')
+  return {...body,video:videos[0],duration:-1,aspect_ratio:'adaptive'}
+ }
+ if(videos.length)body.videos=videos
+ return {...body,duration:p.duration,aspect_ratio:p.ratio}
+}
+const priceChecks=new Map()
+async function refreshPrices(){
+ const r=current(),m=spec(r)
+ if(!keys.siray||r.provider!=='siray'||Date.now()<(priceChecks.get(r.model)||0))return
+ priceChecks.set(r.model,Date.now()+300000)
+ try{
+  const data=await cloud('models/pricing/'+r.model,null,keys.siray,r)
+  const prices={}
+  // Use a ten-second row to avoid rounding a two-second price twice.
+  for(const row of data.catalog.pricing_options){
+   const args=Object.fromEntries(row.parameters.map(a=>[a.key,a.value]))
+   const match=/^([0-9.]+)\s*\+\s*\$([0-9.]+) each input video second$/.exec(row.cost)
+   if(!match||args.duration!=='10 seconds'||row.parameters.length!==2)continue
+   const n=+(+match[1]/10).toFixed(6)
+   if(n>0&&Math.abs(n-Number(match[2]))<.00051)prices[args.size.toUpperCase()]=n
+  }
+  if(qualities.every(q=>prices[q])){
+   m.live=prices;m.until=Math.min(Date.now()+300000,Date.parse(m.expires)>Date.now()?Date.parse(m.expires):Infinity)
+   if(sameRoute(current(),r))describeModel()
+  }
+ }catch{} // Local schedule remains available offline.
+}
+const instructions={
+ '人物替换':'将视频1中的主要人物替换为图1中的人物。严格参考图1人物的面部特征、五官比例、脸型、发型及身份特征，保持人物身份一致性。人物与环境自然融合，保持真实皮肤质感，避免面部闪烁、身份漂移、五官变形、肢体异常及不自然的边缘。除指定人物之外，其他内容尽可能保持不变。',
+ '服装替换':'将视频1中主要人物的服装替换为图1中的服装。准确还原服装的颜色、材质、款式和纹理。保持人物原有面部特征、身份、发型、身体比例。服装随人物动作自然运动，符合真实布料物理规律。',
+ '背景替换':'将视频1中的背景替换为图1中的场景。保持原始人物的身份与外貌，根据新环境自然调整人物光照和地面阴影，确保人物与背景真实融合。',
+ '商品替换':'将视频1中的指定商品替换为图1中的商品。尽可能准确保持参考商品的外观、包装、颜色、比例、品牌标识及文字特征。保持手部接触关系、商品运动轨迹、光影及透视关系。其他场景和人物内容保持不变。',
+ '物体移除':'移除视频1中指定的物体。根据周围环境自然补全被遮挡的背景，保持背景纹理、光照、阴影及透视关系一致。保持其他物体不变。',
+ '自由编辑':'','全能参考':''
+}
+const keeps=[
+ ['原始动作','身体动作、姿态、运动轨迹及动作节奏'],
+ ['人物表情','表情变化和视线方向'],
+ ['原始服装','原始服装'],['背景场景','场景与背景'],
+ ['镜头运镜','构图、镜头运动、景深与时间节奏'],
+ ['光照及阴影','光照及阴影'],['其他人物','其他人物']
+]
+const personalized=await get('happyDefaults')||{}
+function happyPanel($,slot,msg){
+ const kind=$('kind'),words=$('instruction'),sound=$('sound'),duration=$('duration')
+ const images=[],drafts=new Map()
+ let videos=[],seconds=[],busy=0,revision=0,mode='',type='',auto=''
+ for(const name of Object.keys(instructions).slice(0,6))kind.add(new Option(name,name))
+ for(let i=2;i<=15;i++)duration.add(new Option('输出 '+i+' 秒',i))
+ duration.value='5'
+ const checks=keeps.map(([label])=>{
+  const box=node($('keep'),'label',''),check=node(box,'input','')
+  check.type='checkbox';box.append('保留'+label);check.onchange=append
+  return check
+ })
+ function append(){
+  const list=checks.flatMap((c,i)=>!c.parentElement.hidden&&c.checked?[keeps[i][1]]:[])
+  return $('appendix').textContent=mode==='edit'&&list.length?'保持原视频的'+list.join('、')+'不变。':''
+ }
+ function template(){
+  let value=personalized[type]??instructions[type]
+  if(!images.length)value=value.replaceAll('图1中的服装','所描述的新服装').replaceAll('图1中的场景','所描述的新场景').replaceAll('图1中的人物','目标人物').replaceAll('图1人物','目标人物')
+  return value.replace(/图(\d+)/g,(s,n)=>+n>images.length?'参考素材':s)
+ }
+ function restore(){words.value=auto=template()}
+ function change(){
+  if(type)drafts.set(type,{text:words.value,auto,checks:checks.map(c=>c.checked)})
+  type=mode==='edit'?kind.value:'全能参考'
+  const draft=drafts.get(type)
+  restore()
+  if(draft&&draft.text!==draft.auto)words.value=draft.text
+  checks.forEach((c,i)=>{
+   c.parentElement.hidden=type==='服装替换'&&i===2||type==='背景替换'&&[3,5].includes(i)
+   c.checked=!c.parentElement.hidden&&(draft?.checks[i]??(type!=='自由编辑'&&type!=='全能参考'))
+  })
+  $('need').textContent=required()?'需目标参考图':type==='全能参考'?'至少一种参考素材':'可仅用文字描述修改内容'
+  append();msg('')
+ }
+ function required(){return ['人物替换','商品替换'].includes(type)}
+ kind.onchange=change
+ $('restoreHW').onclick=restore
+ $('saveHW').onclick=async()=>{
+  const next={...personalized,[type]:words.value}
+  try{await put('happyDefaults',next);Object.assign(personalized,next);auto=words.value;msg(type+'默认指令已保存在本机。')}
+  catch(e){msg(e.message)}
+ }
+ function paint(){
+  $('refList').replaceChildren()
+  images.forEach(({url},i)=>{
+   const b=node($('refList'),'button','');b.className='thumb'
+   node(b,'img','').src=url;node(b,'span','图'+(i+1)+' ×')
+   b.onclick=()=>{URL.revokeObjectURL(url);images.splice(i,1);paint()}
+  })
+  if(words.value===auto)restore()
+ }
+ $('refs').onchange=async e=>{
+  const files=[...e.target.files];e.target.value=''
+  if($('refs').dataset.loading||files.length+images.length>7)return msg('请等待素材处理完成，最多 7 张图片。')
+  $('refs').dataset.loading='1';busy++;msg('')
+  try{
+   for(let f of files){
+    if(f.size>1e7||!f.size)throw Error('请选择 10 MB 内的图片')
+    if(/hei[cf]/i.test(f.type+f.name))f=await jpeg(f)
+    if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>1e7)throw Error('请使用 JPG、PNG 或 WebP 图片')
+    const im=new Image();im.src=URL.createObjectURL(f)
+    try{await im.decode()}catch{URL.revokeObjectURL(im.src);throw Error('图片无法解码')}
+    images.push({url:im.src,file:f});paint()
+   }
+  }catch(e){msg(e.message)}finally{busy--;delete $('refs').dataset.loading}
+ }
+ function clearVideo(){
+  revision++;videos=[];seconds=[]
+  const v=$('sample')
+  if(v.src)URL.revokeObjectURL(v.src)
+  v.removeAttribute('src');v.hidden=true;$('sourceInfo').textContent=''
+ }
+ $('clearAssets').onclick=()=>{clearVideo();$('original').value=$('tracks').value=$('sourceLink').value='';update()}
+ $('original').onchange=async e=>{
+  const files=[...e.target.files];if(videos.length)$('sourceLink').value='';clearVideo()
+  const token=revision
+  busy++;msg('')
+  try{
+   if(files.length>(mode==='edit'?1:10))throw Error('视频数量超限')
+   const lengths=[]
+   for(const f of files){
+    if(!['video/mp4','video/quicktime'].includes(f.type)||!f.size||f.size>1e8)throw Error('仅支持 100 MB 以内的 MP4 或 MOV')
+    lengths.push((await inspect(f)).d)
+   }
+   if(token!==revision||!files.length)return
+   videos=files;seconds=lengths
+   $('sourceInfo').textContent=lengths.map((d,i)=>'视频'+(i+1)+' · '+d.toFixed(2)+' 秒').join(' / ')
+   $('sample').src=URL.createObjectURL(videos[0]);$('sample').hidden=false
+  }catch(e){if(token===revision){$('original').value='';msg(e.message)}}
+  finally{busy--;update()}
+ }
+ function values(){
+  const input=seconds.reduce((a,b)=>a+b,0)
+  return [input,mode==='edit'?input:+duration.value]
+ }
+ function update(){
+  if(!mode||slot!==selected)return
+  const [i,o]=values(),q=$('quality').value,cost=estimate(i,o,q)
+  $('time').textContent=mode==='edit'?'时长与画幅自动适配':'输入 '+ +i.toFixed(3)+' 秒'
+  const sample=!!rates(spec(current())).default
+  $('price').textContent=o?(sample?'默认价示例 ':'预计 ')+'$'+ +cost.toFixed(4)+' · '+money(cost):'预计 ¥ —'
+  $('note').textContent=(mode==='edit'?'按输出与原片等长估算。':'按全部视频输入与输出合计估算。')+(sample?'当前分辨率未单独报价，实际费用可能更高。':'')+'实扣以平台账单为准。'
+  $('hwHint').textContent=sound.value==='ai'?'使用平台生成的音轨。':'本机尝试自动处理。若浏览器限制下载，请从历史记录导入云端成片。'
+ }
+ duration.onchange=sound.onchange=update
+ function show(){
+  const next=happy()||'',edit=next==='edit'
+  if(next===mode){update();return}
+  mode=next
+  $('hw').hidden=!mode
+  for(const id of ['legacy','timing','trial','trialHint'])$(id).hidden=!!mode
+  $('ratio').hidden=edit
+  $('go').textContent=edit?'开始编辑 ↑':mode?'全能参考生成 ↑':'正式生成 ↑'
+  if(!mode){$('sample').pause();return}
+  if(!edit)$('sourceLink').value=''
+  if(edit&&videos.length>1){clearVideo();$('original').value=''}
+  $('original').multiple=!edit
+  $('kind').hidden=$('preserve').hidden=$('linkBlock').hidden=!edit
+  duration.hidden=edit
+  $('mode').textContent=edit?'AI 视频编辑':'全能参考'
+  $('sourceLabel').textContent=edit?'原始视频 · 必选':'参考视频 · 最多 10 条'
+  $('promptLabel').textContent=edit?'编辑指令':'生成指令'
+  sound.value=edit?'original':'ai'
+  change();update()
+ }
+ function submit(task,lookup){
+  const r=current(),edit=editing(r),quality=$('quality').value
+  const [inputSeconds,output]=values(),clip=videos[0]
+  if(busy)throw Error('请等待素材读取完成')
+  if(task){
+   const f=new FormData()
+   f.set('slot',slot);f.set('task',task)
+   if(!lookup){if(!clip)throw Error('请添加原片');f.set('clip',clip);f.set('seconds',seconds[0])}
+   return enqueue(f)
+  }
+  if(edit&&videos.length!==1)throw Error('请选择一条原始视频')
+  if(required()&&!images.length)throw Error('请添加目标参考图')
+  const audios=[...$('tracks').files]
+  if(!clip&&!images.length&&!audios.length)throw Error('请添加参考素材')
+  if(!clip&&sound.value==='original')throw Error('保留原声需要第一条参考视频')
+  if(audios.length&&sound.value!=='ai')throw Error('使用参考音频时请选择 AI 生成音频')
+  if(audios.length>10||audios.some(a=>!/^audio\/(mpeg|x-wav|wav|mp4|x-m4a)$/.test(a.type)||!a.size||a.size>1e7))throw Error('最多 10 段音频，单段 MP3、WAV 或 M4A 不超过 10 MB')
+  if([...videos,...audios,...images.map(x=>x.file)].reduce((a,f)=>a+f.size,0)>1e8)throw Error('本机素材合计请控制在 100 MB 内')
+  const text=words.value.trim()
+  if(!text)throw Error('请填写具体指令')
+  if([...text.matchAll(/图(\d+)/g)].some(m=>+m[1]>images.length))throw Error('指令中引用的图片不存在，请核对编号')
+  if((['服装替换','背景替换'].includes(type)&&!images.length||type==='物体移除')&&text===instructions[type].replace('图1中的服装','所描述的新服装').replace('图1中的场景','所描述的新场景'))throw Error('请在指令中补充要移除的物体或替换后的具体内容')
+  const link=edit?$('sourceLink').value.trim():''
+  if(link&&!validMedia(link))throw Error('请填写有效的 HTTPS 直链')
+  if(link&&!confirm('本次将使用填写的 HTTPS 链接作为编辑对象。本机原片仅用于计时、合成与对比。确认内容一致并付费编辑？'))throw Error('已取消提交。')
+  const prompt=[text,append()].filter(Boolean).join('\n')
+  const fields={...r,slot,name:type+' · '+(clip?.name||'参考素材'),quality,seconds:output,inputSeconds,sourceSeconds:seconds[0]||0,audioMode:sound.value,editType:type}
+  return createJob(fields,{clip,extra:videos.slice(1),link,images:images.map(x=>x.file),audios,prompt,ratio:edit?'adaptive':$('ratio').value})
+ }
+ return {show,submit}
+}
+function compareJob(j){
+ const box=$('compare'),[a,b]=box.querySelectorAll('video'),pair=box.querySelector('.pair')
+ const seek=$('seek'),toggle=$('togglePlay'),status=$('compareStatus'),file=$('compareFile')
+ document.querySelectorAll('video').forEach(v=>v.pause())
+ let frame,view=0,loadId=0,active=false,src='',out=''
+ function pause(){
+  active=false;cancelAnimationFrame(frame);a.pause();b.pause();toggle.textContent='同步播放'
+ }
+ function step(){
+  if(!active)return
+  if(a.ended||b.ended)return pause()
+  if(Math.abs(a.currentTime-b.currentTime)>.08&&!a.seeking)a.currentTime=Math.min(a.duration,b.currentTime)
+  seek.value=b.currentTime
+  $('position').textContent=b.currentTime.toFixed(1)+' / '+Number(seek.max).toFixed(1)+' 秒'
+  frame=requestAnimationFrame(step)
+ }
+ function ready(){
+  const max=Math.min(a.duration,b.duration)
+  seek.disabled=toggle.disabled=!(max>0&&Number.isFinite(max))
+  if(!toggle.disabled){seek.max=max;seek.step='0.001';status.textContent='仅成片发声 · 同步到较短视频结尾'}
+ }
+ function original(f){
+  pause();loadId++
+  if(src)URL.revokeObjectURL(src)
+  if(!f){status.textContent='无原片缓存，请重选原片。';return}
+  a.src=src=URL.createObjectURL(f);b.currentTime=seek.value=0;toggle.disabled=seek.disabled=true
+ }
+ a.muted=true;b.muted=false
+ a.onloadedmetadata=b.onloadedmetadata=ready
+ a.onended=b.onended=pause
+ a.onerror=b.onerror=()=>{pause();status.textContent='无法播放，请重选原片或在历史中刷新链接、导入成片。'}
+ toggle.onclick=async()=>{
+  if(active)return pause()
+  if(b.currentTime>=Number(seek.max)-.03)b.currentTime=0
+  a.currentTime=b.currentTime;active=true;toggle.textContent='同步暂停'
+  try{await Promise.all([a.play(),b.play()]);step()}catch{pause();status.textContent='无法同步播放，请检查网络，或先导入本机成片。'}
+ }
+ seek.oninput=()=>{a.currentTime=b.currentTime=+seek.value;$('position').textContent=(+seek.value).toFixed(2)+' 秒'}
+ $('toggleView').onclick=()=>{
+  view=(view+1)%3
+  a.parentElement.hidden=view===2;b.parentElement.hidden=view===1
+  pair.classList.toggle('solo',!!view)
+  $('toggleView').textContent=['只看原片','只看成片','并排对比'][view]
+ }
+ $('full').onclick=async()=>{
+  if(document.fullscreenElement)return document.exitFullscreen()
+  try{await box.requestFullscreen()}catch{box.classList.toggle('wide')}
+ }
+ $('pickSource').onclick=()=>file.click()
+ file.onchange=()=>{if(file.files[0])original(file.files[0]);file.value=''}
+ $('closeCompare').onclick=()=>box.close()
+ box.onclose=()=>{
+  pause();loadId++;box.classList.remove('wide');pair.classList.remove('solo')
+  for(const v of [a,b]){v.onerror=v.onloadedmetadata=v.onended=null;v.parentElement.hidden=false;v.removeAttribute('src');v.load()}
+  for(const url of [src,out])if(url)URL.revokeObjectURL(url)
+  file.onchange=null
+ }
+ seek.value=0;toggle.disabled=seek.disabled=true;status.textContent='正在读取本机缓存…'
+ $('toggleView').textContent='只看原片';$('position').textContent=''
+ box.showModal()
+ if(remoteOnly(j))b.src=j.cloudUrl
+ else get('out:'+j.id).then(f=>{if(box.open&&box.onclose===closeHandler&&f)b.src=out=URL.createObjectURL(f)})
+ const closeHandler=box.onclose
+ get('src:'+j.id).then(s=>{if(!loadId)original(s?.clip)}).catch(()=>{if(!loadId)original()})
 }
 
 
@@ -808,11 +1174,13 @@ async function changeKey(remove){
 $('ok').onclick=()=>changeKey(false)
 $('remove').onclick=()=>changeKey(true)
 displayKey(!!key)
+window.addEventListener('modelchange',()=>{refreshPrices();document.querySelector('header h1').textContent=editing()?'映像 · AI 视频编辑':happy()?'映像 · 全能参考':'映像 · 人物替换'})
 let rate=6.707307,balance,historyData=[],last='',syncing=false,playing=''
 const money=n=>'¥'+(Math.round(Number((n*rate*100).toFixed(8)))/100).toFixed(2)
 let balanceVersion=0
 const balanceText=()=> current().provider==='gengen'?'优先钱包 '+balance.toFixed(2)+' 积分 ↻':'可用余额 $'+balance.toFixed(2)+' · '+money(balance)+' ↻'
 async function refreshBalance(){
+ refreshPrices()
  const ticket=++balanceVersion
  const target=current().provider
  const button=$('bal')
@@ -1008,6 +1376,14 @@ function cloudActions(card,j,v){
    try{await saveLocal(j,file,mix)}catch(e){info.textContent=e.message}
   }
  }
+ if(happy(routeOf(j))){
+  const mix=j.audioMode==='original'
+  if(j.localPending)c.open=true
+  addImport(mix?'导入成片并合成原声':j.audioMode==='mute'?'导入成片并静音':'导入到本机',mix)
+  if(j.cached&&!mix&&!j.audioMode)addImport('本地合成原声',true)
+  info.textContent=j.localPending||'可从「打开云端视频」保存成片后导入。'
+  return
+ }
  if(!j.localCopy&&!j.continuedFrom)addImport('导入到本机',false)
  if(j.cached)addImport(j.continuedFrom?'导入并拼接续拍': '本地合成原声',true)
  node(c,'small',j.continuedFrom?'云端为新增片段。选择下载的片段，在本机与原成片拼接。':'本地合成时请选择已下载的云端成片，原声取自本机缓存。')
@@ -1030,6 +1406,8 @@ async function play(j){
  $('share').hidden=!online&&!ios&&!navigator.canShare
  $('share').textContent=online?(j.provider==='gengen'?'下载 / 分享':'保存到照片'):ios?'保存到照片':'分享 / 存储视频'
  $('share').onclick=()=>online?saveCloudPhoto(j):photos(j,$('share'))
+ $('previewCompare').hidden=!editing(routeOf(j))
+ $('previewCompare').onclick=()=>{$('done').close();compareJob(j)}
  $('result').src=videoSource(j)
  $('done').showModal()
  $('result').play().catch(()=>{})
@@ -1140,7 +1518,7 @@ function cards(list,shown){
  if(remoteOnly(j))node(c,'small',j.continuedFrom?'云端播放 · 续拍片段':'云端播放 · 云端音轨').className='typeTag'
  if(j.audioNote)node(c,'small',j.audioNote)
  if(j.continuedFrom)node(c,'small','末 2 秒参考 · 新增 '+j.seconds+' 秒')
- else if(j.inputSeconds)node(c,'small','上传 '+j.inputSeconds+' 秒 → 输出 '+j.seconds+' 秒')
+ else if(j.inputSeconds)node(c,'small','输入 '+ +j.inputSeconds.toFixed(3)+' 秒 → '+(editing(routeOf(j))&&!j.actualOutput?'自动适配':'输出 '+ +(j.actualOutput||j.seconds).toFixed(3)+' 秒'))
  const [feeLabel,feeValue]=feeInfo(j)
  let title=node(c,'strong',j.name);title.title=j.name;node(c,'small',routeName(routeOf(j))+(feeLabel!=='预估费用'&&j.cost==null&&j.estimate!=null?' · 预估 '+money(j.estimate):''))
  node(c,'small',new Date(j.created*1000).toLocaleString()+' · '+j.state)
@@ -1169,13 +1547,15 @@ function cards(list,shown){
  save.href=urlOf(j.id);save.download=j.name.replace(/\.[^.]+$/,'')+'-成片.mp4'
  }
  }else {save.remove();view.remove()}
+ if(ok&&editing(routeOf(j)))node(c,'button','前后对比').onclick=()=>compareJob(j)
+ if(j.headline&&j.cost==null)node(c,'small','费用按默认秒价示例估算，分档价待核。')
  if(j.cloudUrl)cloudActions(c,j,c.querySelector('video'))
  del.onclick=async()=>{
  if(converting.has(j.id))return alert('请等待本机处理完成')
  if(!confirm('删除「'+j.name+'」？将永久删除此设备上的记录、视频和该任务的原始素材，不影响云端。'))return
  try{await api('delete',j.id);if(cacheId===j.id){cacheId='';pendingFile=null;}if(localStorage.lastTask===j.task)localStorage.removeItem('lastTask');if(playing===j.id){$('done').close()}await sync()}catch(e){alert(e.message)}
  }
- if(!j.trial&&j.state==='已完成'&&!remoteOnly(j)){
+ if(!happy(routeOf(j))&&!j.trial&&j.state==='已完成'&&!remoteOnly(j)){
   const more=node(c,'button','延长生成')
   more.className='promote'
   more.onclick=()=>{c.querySelector('video').pause();showContinue(j)}
@@ -1243,6 +1623,7 @@ function setup(slot){
  for(let el of root.querySelectorAll('[id]'))el.id='s'+slot+el.id
  for(let el of root.querySelectorAll('label[for]'))el.htmlFor='s'+slot+el.htmlFor
  const w=$('words'),msg=x=>$('feedback').textContent=x
+ const hw=happyPanel($,slot,msg)
  w.defaultValue=w.value=defaults.tasks[slot]
  let d=0,video,running=false,sending=false
 w.oninput=()=>$('count').textContent=w.value.length+' / 8000';w.oninput()
@@ -1276,7 +1657,8 @@ $('ins').onchange=()=>{
 }
 $('outs').onchange=update
 function update(){
- if(slot===selected)syncQuality($('quality'))
+ if(slot!==selected)return
+ syncQuality($('quality'));hw.show();if(happy())return
  const i=+$('ins').value,o=+$('outs').value,bad=!d||invalidTime()
  $('time').textContent=d?'原片 '+Number(d.toFixed(3))+' 秒':'跟随原片'
  $('price').textContent=bad?'预计 ¥ —':'正式预计 '+money(estimate(i,o,$('quality').value))
@@ -1352,18 +1734,18 @@ for(let [id,area] of [['photo','pbox'],['clip','vbox']]){
 }
 async function run(create,lookup=false,trial=false){
  if(sending||running)return
- if(!lookup&&(!video||!d))return msg('请添加有效原片。')
- if(create&&invalidTime())return msg($('tip').textContent)
- if(create&&(loading||!images.length||!w.value.trim()))return msg('请添加人物照片和提示词。')
+ if(!happy()&&!lookup&&(!video||!d))return msg('请添加有效原片。')
+ if(!happy()&&create&&invalidTime())return msg($('tip').textContent)
+ if(!happy()&&create&&(loading||!images.length||!w.value.trim()))return msg('请添加人物照片和提示词。')
  let task=create?'':$('task').value.trim()
  if(!create&&!task)return msg('请填写任务编号。')
  let f=new FormData();if(trial)f.append('trial','1');f.append('slot',slot);f.append('task',task)
- if(!lookup){f.append('clip',video);f.append('seconds',d)}
- if(create){f.append('inputSeconds',$('ins').value);f.append('outputSeconds',$('outs').value);images.forEach(x=>f.append('photo',x.file));f.append('prompt',w.value);for(let id of ['quality','ratio'])f.append(id,$(id).value)}
+ if(!happy()&&!lookup){f.append('clip',video);f.append('seconds',d)}
+ if(!happy()&&create){f.append('inputSeconds',$('ins').value);f.append('outputSeconds',$('outs').value);images.forEach(x=>f.append('photo',x.file));f.append('prompt',w.value);for(let id of ['quality','ratio'])f.append(id,$(id).value)}
  sending=true;$('trial').disabled=$('go').disabled=true;label.textContent='正在提交';eta.textContent='正在传输素材'
  try{
  if(!key)return document.getElementById('dlg').showModal()
- await enqueue(f);running=true;msg('任务已提交，可切换页签继续添加。');await sync()
+ await (happy()?hw.submit(task,lookup):enqueue(f));running=true;msg('任务已提交，可切换页签继续添加。');await sync()
  }catch(e){msg(e.message)}finally{sending=false;$('trial').disabled=$('go').disabled=running;if(!running){label.textContent='空闲';eta.textContent='等待提交'}}
 }
 $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('check').onclick=()=>run(false);$('import').onclick=()=>run(false,true)

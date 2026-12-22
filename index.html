@@ -58,22 +58,66 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 #galleryHelp a{margin-top:14px}
 #galleryHelp #installPhotos{background:#2b3340;color:#71e7db}
 .cloudTools .gallery{grid-column:1/-1}
+
+.hw{display:grid;gap:12px;min-width:0}
+.hw .row{gap:8px}.hw small{line-height:1.55;overflow-wrap:anywhere}
+.hw input:not([type=checkbox]),.hw select{max-width:100%;min-width:0}
+.hw input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:#71e3d2}
+.hw .keep{display:flex;flex-wrap:wrap;gap:2px 14px}
+.hw .keep label{display:flex;align-items:center;gap:4px;min-height:38px}
+.hw textarea{margin:0;background:#10161d;border:1px solid #344250;border-radius:12px;padding:12px;height:145px}
+.hw .asset{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.hw .asset label{display:grid;gap:5px;font-size:14px;align-content:start}
+.hw .asset input{width:100%;padding:9px;font-size:13px}
+.hw .asset video{max-height:154px;width:100%;background:#10161d;border-radius:10px}
+.hw .thumb{width:82px;height:94px}
+.hw .accent,.hw summary{color:#71e3d2}
+.hw summary{cursor:pointer}
+.hw [type=url]{width:100%}
+#compare{width:min(1120px,97vw);max-width:100vw;max-height:98dvh;padding:14px}
+#compare .pair{display:flex;gap:8px;margin:12px 0}
+#compare figure{margin:0;flex:1;min-width:0}
+#compare video{display:block;width:100%;height:60dvh;object-fit:contain;background:#080b10}
+#compare input{width:100%;padding:0;accent-color:#71e3d2}
+#compare:fullscreen,#compare.wide{width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0}
+@media(max-width:600px){.hw .asset{grid-template-columns:minmax(0,1fr)}#compare .pair{flex-direction:column}#compare video{height:26dvh}#compare .solo video{height:54dvh}#compare .row{gap:5px}#compare button{padding:6px 9px}}
 </style>
 <header><strong id=symbol>◩</strong><h1>映像 · 人物替换</h1><button class=right id=pairing>本机设置</button><button id=settings>⚙　API 密钥</button></header>
 <div id=providerGroup hidden><select id=provider aria-label="供应商"></select><select id=model aria-label="模型"></select><button id=bal aria-live=polite>余额查询中…</button><small id=pricing></small></div>
-<small id=localHint>历史记录保存在本机。提交生成会将所选参考素材直传所选供应商 并产生费用。首次处理需下载约 31 MB 通用组件，请保持页面打开。</small><nav id=tabs role=tablist></nav><div id=panels></div><template id=editor><main><section><div class=row><strong>生成提示词</strong><small id=count></small><button class="right flat" id=reset>恢复默认</button><button class=flat id=expand>⤢ 展开</button></div>
+<small id=localHint>历史记录保存在本机。提交生成会将所选参考素材直传所选供应商 并产生费用。首次处理需下载约 31 MB 通用组件，请保持页面打开。</small><nav id=tabs role=tablist></nav><div id=panels></div><template id=editor><main><section id=hw class=hw hidden>
+<div class=row><b id=mode>AI 视频编辑</b><select id=kind aria-label="编辑类型"></select><small id=need></small></div>
+<div class=asset>
+<label><span id=sourceLabel>原始视频</span><input type=file id=original accept="video/mp4,video/quicktime"><video id=sample muted playsinline controls hidden></video><small id=sourceInfo></small></label>
+<label>参考图片 · 最多 7 张<input type=file multiple id=refs accept="image/jpeg,image/png,image/webp,image/heic,image/heif"><small>按选择顺序编号，点缩略图移除</small></label>
+</div>
+<div class=row id=refList></div>
+<details><summary>更多素材 · 参考音频 / 已有视频链接</summary>
+<small>音频可选，最多 10 段 MP3、WAV 或 M4A。仅 AI 音频模式发送。视频和音频本地编码兼容性待实测。</small>
+<input id=tracks type=file multiple accept="audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a">
+<button id=clearAssets>清空视频和音频</button>
+<div id=linkBlock><small>如有可供 Siray 读取的原片 HTTPS 地址，可粘贴代替视频编码。请选择同一原片用于计时、原声和对比。链接随任务保存在本机并发送至 Siray。</small><input id=sourceLink type=url autocomplete=off placeholder="可选 · https://…" aria-label="已有原片链接"></div></details>
+<div class=row><strong id=promptLabel>编辑指令</strong><button id=restoreHW class="right flat">恢复默认</button><button id=saveHW class=flat>存为本机默认</button></div>
+<textarea id=instruction maxlength=8000 placeholder="描述要修改的对象、位置和希望得到的效果"></textarea>
+<div id=preserve><b>保留原片内容</b><div class=keep id=keep></div><small id=appendix></small></div>
+<div class=row><select id=sound aria-label="音频处理"><option value=original>保留原声 · 本机合成</option><option value=ai>AI 生成音频</option><option value=mute>静音 · 本机去音轨</option></select>
+<select id=duration aria-label="全能参考输出时长"></select></div>
+<small id=hwHint></small><small>MP4 / MOV 单条 ≤ 100 MB，图片或音频单个 ≤ 10 MB。本机限制总计 100 MB。仅使用获同意的成年人和有权使用的素材，不支持公众人物。提交会将所选素材（含原片音轨）和指令直发 Siray 并产生费用。</small>
+</section><section id=legacy><div class=row><strong>生成提示词</strong><small id=count></small><button class="right flat" id=reset>恢复默认</button><button class=flat id=expand>⤢ 展开</button></div>
 <textarea id=words placeholder="输入提示词，或在「本机设置」中修改默认提示词" maxlength=8000 spellcheck=false></textarea>
 <div class=tray><div class=row>
 <div class=thumbs id=thumbs></div><label class=tile id=pbox for=photo><span>＋</span>人物照片<small id=nimg>0 / 3</small></label><input hidden type=file id=photo multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
 <label class=tile id=vbox for=clip><span>＋</span>原始视频</label><input hidden type=file id=clip accept="video/mp4,video/quicktime">
 <div><strong id=info>点击添加或拖入素材</strong><br><small id=meta>1–3 张人物照片 · 1 条原片</small><br><small>点 × 移除默认图再换图</small></div></div>
 <button type=button id=preset hidden>恢复默认照片</button><details><summary>参考素材要求与隐私说明</summary><small>照片 HEIC / JPG / PNG / WebP ≤ 10 MB，视频 MP4 / MOV ≤ 100 MB，至少 2 秒，最多上传前 15 秒。建议使用单人清晰镜头。仅使用已获同意的成年人及有权编辑的素材，不支持公众人物。生成时原片（含音轨）与照片将发送给选定供应商，部分平台生成可访问链接。成片为 AI 重绘，细节可能改变。</small></details></div></section>
-<div class=lengths><label>输入时长 <select id=ins aria-label="输入时长"><option value="">跟随原片</option></select></label><label>输出时长 <select id=outs aria-label="输出时长"><option value="">跟随原片</option></select></label><button id=restoreTime>跟随原片</button><small id=tip></small></div><footer><span class=pill id=time>◷　跟随原片</span>
+<div class=lengths id=timing><label>输入时长 <select id=ins aria-label="输入时长"><option value="">跟随原片</option></select></label><label>输出时长 <select id=outs aria-label="输出时长"><option value="">跟随原片</option></select></label><button id=restoreTime>跟随原片</button><small id=tip></small></div><footer><span class=pill id=time>◷　跟随原片</span>
 <select id=quality aria-label=分辨率><option>480P</option><option>720P</option><option>1080P</option></select><select id=ratio aria-label=画幅><option value=adaptive>画幅自适应</option><option>9:16</option><option>16:9</option><option>1:1</option><option>3:4</option><option>4:3</option></select>
 <strong class=right id=price>预计 ¥ —</strong><button id=trial>测试生成</button><button id=go>正式生成 ↑</button></footer></main>
-<small class=trialNote>测试仅上传前 2 秒和参考图至云端。素材保存在当前浏览器，测试与正式生成分别计费。</small><p class=hint id=note>标准档按输入和输出秒数合计收费。成片保留在当前浏览器。原始素材按任务保留，点击生成即上传并付费。</p>
+<small class=trialNote id=trialHint>测试仅上传前 2 秒和参考图至云端。素材保存在当前浏览器，测试与正式生成分别计费。</small><p class=hint id=note>标准档按输入和输出秒数合计收费。成片保留在当前浏览器。原始素材按任务保留，点击生成即上传并付费。</p>
 <details id=resume><summary>凭任务编号恢复进度</summary><input id=task placeholder="任务编号"><button id=import>导入旧任务</button> <button id=check>查询并合成</button><br><small>导入只需编号。合成原声需重新选择相同原片。</small></details>
-<p id=feedback role=status></p></template><p id=status role=status></p><section id=progressArea style="padding:0"><h2>任务进度</h2><p id=basis class=hint></p><div id=meters></div></section><dialog id=done aria-labelledby=previewName><div class=row><strong id=previewName></strong><button class=right id=exitPreview>关闭 ×</button></div><video playsinline controls id=result></video><a id=save download="人物替换.mp4">下载 MP4 ↓</a> <button id=share hidden>分享 / 存储视频</button></dialog>
+<p id=feedback role=status></p></template><p id=status role=status></p><section id=progressArea style="padding:0"><h2>任务进度</h2><p id=basis class=hint></p><div id=meters></div></section><dialog id=compare><div class=row><b>前后对比</b><button class=right id=toggleView>切换画面</button><button id=full>全屏</button><button id=closeCompare>关闭</button></div>
+<div class=pair><figure>原片<video muted playsinline preload=auto></video></figure><figure>成片<video playsinline preload=auto></video></figure></div>
+<input id=seek type=range aria-label="同步进度" min=0 max=1000 value=0><div class=row><button id=togglePlay>同步播放</button><small id=position></small><button id=pickSource class=right>重选原片</button><input hidden id=compareFile type=file accept="video/*"></div><small id=compareStatus></small></dialog>
+<dialog id=done aria-labelledby=previewName><div class=row><strong id=previewName></strong><button class=right id=exitPreview>关闭 ×</button></div><button id=previewCompare hidden>前后对比</button><video playsinline controls id=result></video><a id=save download="人物替换.mp4">下载 MP4 ↓</a> <button id=share hidden>分享 / 存储视频</button></dialog>
 <details id=pendingBox hidden><summary id=pendingTitle></summary><div id=pendingList></div></details><main><section><div class=row><h1>我的视频</h1><small id=iosHint hidden>在分享菜单中选择「存储视频」</small><button id=refresh>↻ 刷新历史</button><b id=sum></b><a id=records class=right href="https://apimodels.app/zh/console/records" target=_blank rel=noopener>平台记录 ↗</a></div><div id=list></div><div class=pages><button id=prev>上一页</button><span id=num></span><button id=next>下一页</button></div><small id=fx></small> <a class=flat href="https://www.exchangerate-api.com" target=_blank rel=noopener>ExchangeRate-API</a></section></main><dialog id=dlg><h2>设置 API 密钥</h2>建议使用单独设置限额的密钥，仅在本机浏览器保存。密钥仅发往对应供应商。请勿使用公用设备。<input type=password autocomplete=off id=secret placeholder="sk_…"><div class=row><a href="https://apimodels.app/zh/console/api-keys" target=_blank rel=noopener>获取密钥 ↗</a><button id=remove hidden>删除本机密钥</button><button class=right id=cancel>取消</button><button id=ok>保存</button></div><small id=warning></small></dialog>
 <dialog id=pairdlg><div class=row><strong>本机设置</strong><button id=closePrefs class=right>关闭 ×</button></div>
 <div class="row prefLine"><label for=pref0>任务 01 · 默认提示词</label><small class=right id=len0></small></div>
@@ -103,4 +147,4 @@ html{scrollbar-gutter:stable}html:has(#done[open]){overflow:hidden}
 <textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="填写续拍要求"></textarea>
 <small id=joinHint>只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。</small>
 <button id=moreSubmit class=promote>开始续拍</button></dialog>
-<script src="studio.js?v=20261221i" defer></script></html>
+<script src="studio.js?v=20261222a" defer></script></html>

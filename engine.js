@@ -44,7 +44,10 @@ self.onmessage=async({data:m})=>{
   let args=input('f0'),note=''
   const scale='scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2,setsar=1'
   const fmt='aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad'
-  if(mode==='join'){
+  if(mode==='mute'){
+   args.push('-map','0:v:0','-c:v','copy','-an')
+   note='本机静音'
+  }else if(mode==='join'){
    args.push(...input('f1'))
    let graph=[]
    for(const [i,t] of [d,e].entries()){
@@ -55,7 +58,7 @@ self.onmessage=async({data:m})=>{
    graph.push('[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]')
    args.push('-filter_complex',graph.join(';'),'-map','[v]','-map','[a]')
    note=sound[1]?'续拍段使用 AI 音轨':'续拍段未返回声音'
-  }else if(mode==='mix'){
+  }else if(mode==='mix'||mode==='original'){
    args.push(...input('f1'),'-map','1:v:0')
    if(Math.abs(len-e)<.045)args.push('-c:v','copy')
    else args.push('-vf','setpts=(PTS-STARTPTS)*'+(len/e)+',fps=30,tpad=stop_mode=clone:stop_duration=1')
@@ -66,7 +69,7 @@ self.onmessage=async({data:m})=>{
    }else if(sound[0]){
     args.push('-map','0:a:0','-af','atrim=end='+Math.min(len,inp)+',apad')
     if(inp<len)note='未返回 AI 音轨，延长部分静音'
-   }else if(sound[1]){args.push('-map','1:a:0');note='原片无声，使用 AI 音轨'}
+   }else if(mode==='original'){args.push('-an');note='原片无声，成片静音'}else if(sound[1]){args.push('-map','1:a:0');note='原片无声，使用 AI 音轨'}
    else args.push('-an')
    args.push('-t',String(len))
   }else{

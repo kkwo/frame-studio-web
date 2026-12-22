@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src blob: 'self'; connect-src 'self' https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm https://gengen.farm https://api.apimodels.app https://api.siray.ai https://*.siray.ai https://r2.apimodels.app https://open.er-api.com; img-src blob: data: 'self' https://gengen.farm https://storage.googleapis.com; media-src blob: https:; base-uri 'none'; form-action 'none'"><link rel="icon" href="data:,"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="GXN Studio"><meta name="theme-color" content="#0c0f14"><title>GXN Studio v2.0</title>
+<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src blob: 'self'; connect-src 'self' https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm https://gengen.farm https://api.apimodels.app https://api.siray.ai https://*.siray.ai https://r2.apimodels.app https://open.er-api.com; img-src https://*.siray.ai blob: data: 'self' https://gengen.farm https://storage.googleapis.com; media-src blob: https:; base-uri 'none'; form-action 'none'"><link rel="icon" href="data:,"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="GXN Studio"><meta name="theme-color" content="#0c0f14"><title>GXN Studio v2.1</title>
 <style>
 *{box-sizing:border-box}body{background:#0c0f14;color:#eef1f7;font:14px/1.6 -apple-system,sans-serif;margin:5vh auto;padding:0 4%;max-width:1260px;color-scheme:dark}header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:22px}h1{font-size:21px;margin:0}b{color:#65e2d7}.right{margin-left:auto}main{background:#181d25;border:1px solid #323943;border-radius:28px;overflow:hidden}section{padding:24px 28px}textarea{width:100%;height:184px;resize:vertical;background:transparent;border:none;color:#ced5e1;font:16px/1.7 system-ui;margin:12px 0;outline-color:#55dacf}button,select,input:not([type=checkbox]),.pill,a{border:0;border-radius:11px;padding:10px 14px;background:#2b3340;color:#eef1f7;font:inherit;cursor:pointer;text-decoration:none}button:hover,select:hover,a:hover{background:#3b4656}.flat{background:none;padding:4px 8px;color:#acbacb}.tray{background:#222934;padding:18px;border-radius:18px}.tile{display:grid;place-content:center;text-align:center;width:124px;height:144px;border:1px dashed #617084;border-radius:13px;cursor:pointer;overflow:hidden;background:#1d2430}.tile:hover{border-color:cyan}.tile span{font-size:31px;color:#b4c3d4}.tile img,.tile video{width:122px;height:140px;object-fit:contain}small,summary,.hint{color:#a7b2c2;font-size:13px}summary{cursor:pointer;margin-top:12px}footer{border-top:1px solid #303744;padding:18px 24px;gap:8px}#go{background:#66e6d8;color:#102827;font-weight:700;border-radius:24px}button:disabled{opacity:.5}#status{color:#8be2db;overflow-wrap:anywhere}#result{display:block;max-width:100%;max-height:55vh;margin:16px auto}dialog{background:#1d2430;color:white;border:1px solid #445064;border-radius:18px;width:min(440px,95%)}dialog::backdrop{background:#0009}#secret{width:100%;margin:16px 0}input{accent-color:#52d3cc}#symbol{background:#63dfd2;color:#13232b;padding:3px 10px;border-radius:10px;font-size:20px} @media(max-width:620px){section,footer{padding:14px}.tile{width:102px}body{padding:0 3%}.pill,select{padding:8px}}
 [hidden]{display:none!important}dialog{overflow-wrap:anywhere;text-align:center}body{padding-bottom:env(safe-area-inset-bottom)}button,select,input{min-height:44px}input[type=file]{min-height:0}#share{background:#66e6d8;color:#102827}#info{overflow-wrap:anywhere} @media(max-width:1024px){body{margin:20px auto;padding:0 3%}textarea{height:155px}#result{width:100%}button,select,input{font-size:16px}header{gap:7px}.tray .row{justify-content:center}.tile{width:clamp(100px,28vw,164px)}.tile img,.tile video{width:100%;object-fit:contain}section{padding:16px}footer{padding:14px}#go{flex:1;min-width:140px}}
@@ -309,9 +309,56 @@ header a{display:inline-flex;align-items:center;justify-content:center;color:inh
 #list .jobStatus{display:block;color:var(--status);font-weight:600;margin:8px 0;overflow-wrap:anywhere}
 #list .jobMeter{width:100%;accent-color:var(--status);height:8px}
 #list .placeholder{display:grid;place-items:center;aspect-ratio:16/9;background:#10151c;color:#bcc7d3;border-radius:9px}
+
+#imDesk,#imList{display:grid;gap:14px;min-width:0}
+#imDesk[hidden],#imHistory[hidden],#panels[hidden],#videos[hidden],.imCard [hidden]{display:none!important}
+#imHistory{margin:18px 0;min-width:0}
+#imList{grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr));margin-top:12px}
+.imCard,.imRecord{background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:16px;min-width:0;overflow-wrap:anywhere}
+.imCard{display:grid;gap:12px}
+.imCard .row,.imRecord .row{display:flex;flex-wrap:wrap;gap:8px}
+.imCard select{width:auto;max-width:100%;min-width:0}
+.imCard textarea{width:100%;min-height:120px;resize:vertical;box-sizing:border-box}
+.imCard .imMode{display:flex;gap:6px;flex-wrap:wrap}
+.imMode label{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9px;border:1px solid var(--edge);cursor:pointer;color:#bcc8d8}
+.imMode label:has(:checked){background:#18332e;color:var(--mint);border-color:var(--mint)}
+.imCard .imMode input[type=radio]{accent-color:var(--mint);width:15px;height:15px;min-height:0;margin:0;padding:0;cursor:pointer}
+.imCard .imCreate{color:var(--mint);background:transparent;text-decoration:none;min-height:0;padding:3px 6px}
+.imCard .imCreate:hover{background:#203732}
+.imRefs{display:flex;gap:10px;overflow:auto;padding:6px 0}
+.imRefs img{display:block;width:94px;height:94px;object-fit:contain;border-radius:9px;background:#0b1018}
+.imRefs button,.imRecord button{padding:6px 10px;font-size:13px}
+.imRecord{display:flex;flex-direction:column;gap:10px}
+.imRecord img{width:100%;height:220px;object-fit:contain;background:#090e14;border-radius:9px}
+.imRecord summary{cursor:pointer}
+.imRecord a{color:var(--mint)}
+.imCard .imGo{min-width:120px}
+@media(max-width:650px){#types button{padding:7px 8px;font-size:13px}#types{max-width:100%}.switch{flex-wrap:wrap}.imCard{padding:12px}.imCard .imGo{width:100%}}
+
+
+#types{width:fit-content;margin:16px 0 0;max-width:100%;display:flex}
+#types button{font-size:15px;font-weight:600;min-height:40px}
+#types button[aria-pressed=true]{color:var(--mint);background:#203732}
+#desk>.switch{margin:12px 0}
+#desk>.heading{flex-wrap:wrap}
+#desk>.heading{margin-bottom:16px}#desk>.heading #addCard{margin-left:auto}.imCard textarea{height:138px}.imCard small:empty{display:none}.imCard .imRefs:empty{display:none}
+@media(max-width:850px){#types{width:100%;margin-top:12px}#types button{flex:1;padding:5px 1px;font-size:14px;white-space:nowrap}}
+
+.videoPage #workspace{display:grid;grid-template-columns:168px minmax(0,1fr);gap:24px}
+.videoPage #library,.videoPage #imHistory{margin:0;width:100%;max-width:none}
+.videoPage #desk{padding:24px 0;min-width:0}
+#assetMenu{display:flex;flex-direction:column;align-items:stretch;gap:6px;border-right:1px solid var(--edge);padding:24px 14px 10px 0;position:sticky;top:0;align-self:start;min-height:calc(100vh - 80px)}
+#assetMenu strong{padding:0 10px 10px;color:var(--mute)}
+#assetMenu button{background:transparent;color:#bcc8d8;text-align:left;padding:12px;font-size:15px}
+#assetMenu button[aria-pressed=true]{background:#183835;color:var(--mint);font-weight:600}
+#assetMenu button:hover{background:#22313d}
+.videoPage #imHistory h2{font-size:21px}
+.imWords:empty{display:none}
+@media(max-width:850px){.videoPage #workspace{grid-template-columns:120px minmax(0,1fr);gap:14px}#assetMenu{padding-right:10px}#assetMenu button{padding:10px 6px;font-size:14px}}
+@media(max-width:580px){.videoPage #workspace{display:block}#assetMenu{position:static;flex-direction:row;min-height:0;border:0;padding:12px 0 0;gap:1px}#assetMenu strong{display:none}#assetMenu button{flex:1;padding:8px 0;text-align:center;font-size:12px;white-space:nowrap}.videoPage #desk{padding:14px 0}}
 </style>
-<header><div class=brand><svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#67e4cc"/><path d="M8 16V9H16M20 27H28V20M14 13L24 18L14 24Z" stroke="#102523" stroke-width="2.5" stroke-linejoin="round"/></svg><h1>GXN Studio</h1><span>v2.0</span></div>
-<a id=videoNav class=right href="#assets" target=_blank rel=noopener>我的素材</a><a id=presets href="#presets-person" target=_blank rel=noopener>提示词预设</a><button id=backStudio class=right hidden>返回创作</button><button id=config>其他设置</button></header>
+<header><div class=brand><svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#67e4cc"/><path d="M8 16V9H16M20 27H28V20M14 13L24 18L14 24Z" stroke="#102523" stroke-width="2.5" stroke-linejoin="round"/></svg><h1>GXN Studio</h1><span>v2.1</span></div>
+<a id=videoNav class=right href="#assets" target=_blank rel=noopener>素材库</a><button id=backStudio class=right hidden>返回创作</button><button id=config>其他设置</button></header>
 <dialog id=options><div class=row><h2>其他设置</h2><button class=right data-close>关闭</button></div>
 <h3>供应商与密钥</h3>
 <div id=providerGroup><select id=provider aria-label="设置供应商"></select><select id=model aria-label="模型价格"></select><button id=bal aria-live=polite>查询余额</button><small id=pricing></small></div>
@@ -320,9 +367,9 @@ header a{display:inline-flex;align-items:center;justify-content:center;color:inh
 <p>请保持生成页面在前台。切换应用、锁屏或关闭网页可能中断处理。并发过高可能超出设备内存或供应商限额。</p><small id=basis></small></dialog>
 <main id=library hidden><h2>提示词预设</h2><div class=libraryGrid><section>
 <div class=row><h3>预设列表</h3><button id=newPreset class=right>＋ 新建</button></div>
-<div id=savedWords></div></section><section><h3 id=presetHeading>新建提示词</h3><label class=row>适用任务<select id=presetCategory><option value=person>人物替换</option><option value=edit>AI 视频编辑</option></select></label><input id=titleWord placeholder="名称，例如 近景人物替换" maxlength=48><textarea id=bodyWord placeholder="粘贴或输入提示词" maxlength=8000></textarea>
+<div id=savedWords></div></section><section><h3 id=presetHeading>新建提示词</h3><label class=row>适用任务<select id=presetCategory><option value=person>人物替换</option><option value=edit>AI 视频编辑</option><option value=image>图片编辑</option></select></label><input id=titleWord placeholder="名称，例如 近景人物替换" maxlength=48><textarea id=bodyWord placeholder="粘贴或输入提示词" maxlength=8000></textarea>
 <div class=row><small id=libInfo>预设仅保存在本机</small><button class="danger right" id=forget>删除</button><button class=primary id=savePreset>保存预设</button></div></section></div></main>
-<dialog id=rename><h2>重命名场景</h2><input id=sceneName maxlength=48 placeholder="留空使用默认名称"><p>修改后，该场景下已生成视频的标签也会更新。留空则不打标签。</p><div class=row><button data-close>取消</button><button class="primary right" id=saveName>保存</button></div></dialog>
+<dialog id=rename><h2>重命名场景</h2><input id=sceneName maxlength=48 placeholder="留空使用默认名称"><p>仅修改当前任务类型下的场景名称，留空使用默认名称。</p><div class=row><button data-close>取消</button><button class="primary right" id=saveName>保存</button></div></dialog>
 <dialog id=resetDialog aria-labelledby=resetTitle>
 <h2 id=resetTitle>全部重置</h2>
 <p id=resetScope></p>
@@ -344,14 +391,21 @@ header a{display:inline-flex;align-items:center;justify-content:center;color:inh
 <dialog id=videoBatch><h2>批量导入原片</h2><div id=batchDetail role=status></div><progress id=batchProgress></progress><div class=row><small>仅创建本机任务，不自动生成。</small><button class=right id=batchStop>停止导入</button></div></dialog>
 <dialog id=galleryPicker><div class=row><h2>从参考图库选择</h2><button data-close class=right>关闭</button></div><div class=photoGrid id=pickerGrid></div>
 <div class=row><a href="#assets" target=_blank rel=noopener>管理图库 ↗</a><small id=pickerCount class=right></small><button id=applyScene disabled>添加到该场景全部任务</button><button class=primary id=applyPictures>添加到任务</button></div><small id=sceneScope></small></dialog>
-<div id=workspace><aside><div class="row rail"><strong>场景</strong><button id=addScene class=right title="新增场景" aria-label="新增场景">＋</button></div><nav id=scenes></nav><hr><button id=toVideos>我的素材 ↓</button></aside>
-<div id=desk><div id=assetHead hidden><h2>我的素材</h2><section id=photoLibrary><div class=row><h3>参考图库</h3><small id=photoCount></small><button id=pickPhoto class="right primary">＋ 上传参考图</button></div>
+<nav id=types aria-label="任务类型"><button data-kind=person>人物替换</button><button data-kind=edit>AI 视频编辑</button><button data-kind=image>图片编辑</button></nav>
+<div id=workspace><nav id=assetMenu aria-label="素材库" hidden>
+<strong>素材库</strong>
+<button data-pane=assetHead>我的图库</button>
+<button data-pane=library>提示词预设</button>
+<button data-pane=imHistory>我的图片</button>
+<button data-pane=videos>我的视频</button>
+</nav><aside><div class="row rail"><strong>场景</strong><button id=addScene class=right title="新增场景" aria-label="新增场景">＋</button></div><nav id=scenes></nav><hr><button id=toVideos>我的视频 ↓</button></aside>
+<div id=desk><div id=assetHead hidden><h2>我的图库</h2><section id=photoLibrary><div class=row><h3>参考图库</h3><small id=photoCount></small><button id=pickPhoto class="right primary">＋ 上传参考图</button></div>
 <input type=file multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif" id=defaultFile hidden>
 <div class=row><small>点击名称可重命名。默认图用于人物替换，图片仅保存在本机浏览器。</small><button id=unset class="flat right">取消默认</button></div>
 <small id=photoInfo role=status></small><div id=photoList class=photoGrid></div></section>
-</div><div class="row heading"><button id=renameScene title="重命名场景"></button><span id=load class=right></span><button id=resetScene>全部重置</button><button id=startScene class=primary>全部开始生成</button></div>
-<div class="row switch"><div id=types><button data-kind=person>人物替换</button><button data-kind=edit>AI 视频编辑</button></div><button id=addCard class=right>＋ 新增任务</button></div>
-<p id=status role=status></p><div id=panels></div>
+</div><div class="row heading"><button id=renameScene title="重命名场景"></button><span id=load class=right></span><button id=addCard class=right>＋ 新增任务</button><button id=resetScene>全部重置</button><button id=startScene class=primary>本场景全部生成</button></div>
+
+<p id=status role=status></p><div id=panels></div><div id=imDesk hidden></div><section id=imHistory hidden><div class=row><h2>图片记录</h2><small>保存在当前浏览器 · 点击图片查看原图</small></div><div id=imList></div></section>
 <template id=editor><main><section><div class=route><select id=supplier aria-label="供应商"></select><select id=variant aria-label="模型"></select></div><div id=hw class=hw hidden><div class=row><b id=mode></b><select id=kind aria-label="编辑类型"></select><small id=need></small></div></div><div class=row><strong id=promptTitle>生成提示词</strong><small id=count></small></div>
 <div class=chips id=chips></div>
 <div id=extraWords hidden><textarea id=supplement maxlength=8000 spellcheck=false aria-label="补充提示词" placeholder="补充本次任务的要求，将接在选中的预设之后"></textarea></div>
@@ -393,4 +447,4 @@ header a{display:inline-flex;align-items:center;justify-content:center;color:inh
 <div class=chips id=morePresets></div><textarea id=moreWords maxlength=8000 style="background:#12171f;border-radius:10px;padding:12px;height:clamp(145px,30vh,270px)" placeholder="选择预设或填写续拍提示词"></textarea>
 <small id=joinHint>只上传本条成片的最后 2 秒作为参考。续拍完成后自动拼接并另存，原成片保留。</small>
 <button id=moreSubmit class=promote>开始续拍</button></dialog>
-<script src="studio.js?v=20261222gxn" defer></script></html>
+<script src="studio.js?v=20261223v21" defer></script></html>

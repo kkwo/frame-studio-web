@@ -3601,4 +3601,49 @@ await boot()
  })
 }
 
+// Export only named text fields. No jobs, media, links or credentials.
+{
+ const box=document.createElement('section')
+ box.innerHTML='<h3>提示词迁移</h3><div class="row"><label><input type="checkbox" checked> 提示词预设</label><label><input type="checkbox" checked> 编辑主提示词</label><label><input type="checkbox" checked> 任务草稿</label></div><div class="row"><button id="exportWords">打包导出提示词</button><span role="status"></span></div><p>仅导出文字，草稿将作为预设导入。文件为明文，请保存到“我的 iPad”并妥善保管。</p>'
+ $('options').children[0].after(box)
+ const [presets,main,drafts]=box.querySelectorAll('input'),status=box.querySelector('span')
+ const btn=box.querySelector('button')
+ btn.onclick=async()=>{
+  btn.disabled=true
+  try{
+   const w=await get('workspace2')||workspace,items=[],seen=new Set()
+   const add=(category,name,text,kind='preset')=>{
+    if(typeof text!=='string'||!text.trim())return
+    const k=JSON.stringify([category,kind,kind==='main'?name:'',text.trim()])
+    if(seen.has(k))return
+    seen.add(k);items.push({category,name,text,kind})
+   }
+   if(presets.checked)for(const p of w.presets)add(p.category||'person',p.name,p.text)
+   if(main.checked)for(const name of editTypes.slice(1))add('edit',name,w.mainPrompts?.[name],'main')
+   if(drafts.checked)for(const s of w.scenes){
+    for(const category of ['person','edit'])for(const slot of s[category]||[]){
+     const d=JSON.parse(localStorage.getItem('card:'+slot)||'null')
+     if(!d)continue
+     const name='草稿 '+s.id+' · '+slot
+     for(const [mode,p] of d.prompts||[]){
+      const value=[...(p.chosen||[]).map(v=>v.text),p.extra].filter(Boolean).join('\n\n')
+      add(category,name+' '+mode,value)
+     }
+     if(!d.prompts?.length)add(category,name,d.words)
+    }
+    for(const id of await local('imageSlots:'+s.id)||[]){
+     const d=await local('imageDraft:'+id)
+     add('image','图片草稿 '+s.id+' · '+(items.length+1),d?.text)
+    }
+   }
+   if(!items.length)throw Error('所选范围没有已保存的提示词')
+   const file=new Blob([JSON.stringify({format:'gxn-prompts-1',items})],{type:'application/json'})
+   const link=document.createElement('a')
+   link.download='GXN-prompts-'+Date.now()+'.json';link.href=URL.createObjectURL(file)
+   box.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+   status.textContent='已打包 '+items.length+' 条，请查看浏览器下载。'
+  }catch(e){status.textContent=e.message}
+  finally{btn.disabled=false}
+ }
+}
 })().catch(e=>{document.getElementById('status').textContent='初始化失败，请检查浏览器存储权限。'+e.message})

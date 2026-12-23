@@ -607,7 +607,13 @@ async function refreshMovie(j){
  const data=await adapter(r).query(r,token,j.task)
  const url=validMedia(data.resultUrls?.[0],r.provider)
  if(data.state!=='completed'||!url)throw Error('原任务暂无可用成片，请检查平台记录。')
- if(find(j.id)===j)await update(j,{cloudUrl:url})
+ if(find(j.id)===j){
+  await transaction(s=>{
+   const q=s.get('job:'+j.id)
+   q.onsuccess=()=>{if(q.result?.task===j.task)s.put({...q.result,cloudUrl:url},'job:'+j.id)}
+  },true)
+  j.cloudUrl=url
+ }
  return url
 }
 const converting=new Set()
@@ -732,6 +738,7 @@ async function executeJob(j){
     const local=j.audioMode&&j.audioMode!=='ai'
     if(local)j.localPending='本机音轨尚未处理完成。若自动处理未完成，请导入云端成片。'
     await finishOnline(j,url)
+    if(!local)movieCache.enqueue(j)
     if(local){
      try{
       const media=await fetchMedia(j.cloudUrl,service)
@@ -741,7 +748,7 @@ async function executeJob(j){
     }
     return
    }
-   if(service.online)return await finishOnline(j,url)
+   if(service.online){await finishOnline(j,url);movieCache.enqueue(j);return}
    await stage(j,'下载成片')
    try{raw=await fetchMedia(url,service);await inspect(raw)}
    catch{
@@ -839,13 +846,14 @@ async function api(route,body,r=current()){
   const visible=done.slice((n-1)*pageSize,n*pageSize)
   for(const [id,url] of urls)if(id!==playing&&!visible.some(j=>j.id===id)){URL.revokeObjectURL(url);urls.delete(id)}
   for(const j of visible)if((j.state==='已完成'||j.raw)&&(!j.cloudUrl||j.localCopy)&&!urls.has(j.id)){const f=await get('out:'+j.id);if(f)urls.set(j.id,URL.createObjectURL(f))}
+  await movieCache.show(visible)
   return {jobs,now:now(),...fx}
  }
- if(route==='file')return get('out:'+body)
+ if(route==='file')return await get('out:'+body)||await get('vcdata:'+body)
  if(route==='delete'){
   const j=find(body);if(!j?.end)throw Error('任务未结束')
-  await transaction(s=>{for(const pre of ['job:','src:','raw:','out:'])s.delete(pre+body)},true)
-  jobs.splice(jobs.indexOf(j),1);return
+  await transaction(s=>{for(const pre of ['job:','src:','raw:','out:','vcmeta:','vcdata:'])s.delete(pre+body)},true)
+  movieCache.release(j.id);jobs.splice(jobs.indexOf(j),1);return
  }
  const obj=JSON.parse(body),parent=find(obj.id)
  if(!parent)throw Error('本机没有找到该任务')
@@ -1014,6 +1022,11 @@ async function editWorkspace(op){
   const fresh=()=>[w.nextSlot++,w.nextSlot++,w.nextSlot++]
   const name=op.name?.trim()||''
   if(action==='scene')w.scenes.push({id:++w.serial,name:'',scope:op.scope,kind:op.scope==='edit'?'edit':'person',person:op.scope==='person'?fresh():[],edit:op.scope==='edit'?fresh():[]})
+  else if(action==='mainPrompt'){
+   const main=op.text.trim()
+   if(!editTypes.slice(1).includes(name)||main.length>8000)throw Error('请检查功能名称和提示词长度')
+   ;(w.mainPrompts??={})[name]=main
+  }
   else if(action==='preset'){
    if(!name||!op.text.trim()||op.text.length>8000)throw Error('请输入名称和 8000 字以内的提示词。')
    const item=w.presets.find(p=>p.uid===op.uid)
@@ -1175,7 +1188,7 @@ let cacheId='',pendingFile
 function prepare(j){
  if(j.id!==cacheId){
  cacheId=j.id
- pendingFile=api('file',j.id).then(blob=>new File([blob],'video-'+j.id+'.mp4',{type:'video/mp4'})).catch(()=>{if(cacheId===j.id)cacheId='';return null})
+ pendingFile=api('file',j.id).then(blob=>blob?new File([blob],'video-'+j.id+'.mp4',{type:'video/mp4'}):null).catch(()=>{if(cacheId===j.id)cacheId='';return null})
  }
  return pendingFile
 }
@@ -1190,7 +1203,7 @@ function guide(text,retry){
 }
 async function photos(j,button){
  if(button.dataset.loading)return
- $('fileInstead').href=urlOf(j.id)
+ $('fileInstead').href=videoSource(j)
  const fallback='当前浏览器无法直接分享此视频。可先存到“文件”，再打开视频，点分享 → 存储视频。'
  if(!navigator.share||!navigator.canShare)return guide(fallback)
  let original=button.textContent;button.dataset.loading='1';button.textContent='准备中…'
@@ -1260,15 +1273,18 @@ function cloudActions(card,j,v){
  setup.className='flat'
  setup.onclick=()=>saveCloudPhoto(j,true)
  if(!j.localCopy){
-  v.onerror=()=>{summary.textContent='更多操作 · 播放异常，请刷新链接';info.textContent='云端视频暂时无法播放，请刷新链接或打开云端成片。'}
+  const report=text=>{summary.textContent='更多操作 · '+text;info.textContent=text;link.href=j.cloudUrl}
+  v.onerror=()=>{if(v.isConnected&&v.hasAttribute('src'))movieCache.repair(j,v,report)}
+  v.onloadedmetadata=()=>{summary.textContent='更多操作';info.textContent=movieCache.url(j.id)?'当前播放本机缓存':'云端链接可能过期，请及时保存。'}
+  if(v.error)v.onerror()
  }
  refresh.onclick=async()=>{
   refresh.disabled=true
   try{
-   const url=await refreshMovie(j)
+   const url=await movieCache.renew(j,true)
    link.href=url
    summary.textContent='更多操作'
-   if(!j.localCopy){v.src=url;v.load()}
+   if(!j.localCopy&&!movieCache.url(j.id)){v.src=url;v.load();movieCache.enqueue(j)}
    info.textContent='已重新查询原任务，不会重复生成。'
   }catch(e){info.textContent=e.message}finally{refresh.disabled=false}
  }
@@ -1298,12 +1314,12 @@ function cloudActions(card,j,v){
 }
 
 const remoteOnly=j=>!!j.cloudUrl&&!j.localCopy
-const videoSource=j=>remoteOnly(j)?j.cloudUrl:urlOf(j.id)
+const videoSource=j=>remoteOnly(j)?movieCache.url(j.id)||j.cloudUrl:urlOf(j.id)
 async function play(j){
  playing=j.id
  document.querySelectorAll('article video').forEach(v=>v.pause())
  $('previewName').textContent=j.name
- const online=remoteOnly(j)
+ const online=remoteOnly(j)&&!movieCache.url(j.id)
  $('save').href=videoSource(j)
  $('save').target=online?'_blank':'_self'
  $('save').rel='noreferrer'
@@ -1316,6 +1332,7 @@ async function play(j){
  $('share').onclick=()=>online?saveCloudPhoto(j):photos(j,$('share'))
  $('previewCompare').hidden=!editing(routeOf(j))
  $('previewCompare').onclick=()=>{$('done').close();compareJob(j)}
+ $('result').onerror=()=>{if(playing===j.id&&remoteOnly(j))movieCache.repair(j,$('result'),text=>$('previewName').textContent=j.name+' · '+text)}
  $('result').src=videoSource(j)
  $('done').showModal()
  $('result').play().catch(()=>{})
@@ -1386,7 +1403,7 @@ function render(x){
  for(const [id,c] of old)if(!ids.has(id))removeResult(c)
  if(!shown.length)node(list,'p','提交后可在这里查看生成进度和成片。')
  shown.forEach((j,i)=>{
-  const key=JSON.stringify([sceneTag(j),rate,j.end&&videoSource(j),j.end?j:[j.created,j.name,j.task,j.state],j.trial&&x.jobs.find(v=>v.parent===j.id)?.state])
+  const key=JSON.stringify([sceneTag(j),rate,j.end&&videoSource(j),movieCache.note(j.id),j.end?j:[j.created,j.name,j.task,j.state],j.trial&&x.jobs.find(v=>v.parent===j.id)?.state])
   let c=old.get(j.id)
   if(c?.dataset.key!==key){
    removeResult(c)
@@ -1476,7 +1493,8 @@ function cards(list,shown){
  }
  if(sceneTag(j))node(c,'button',sceneTag(j)).onclick=()=>{$('filter').value=String(j.sceneId);page=1;sync()}
  if(j.trial||j.parent)node(c,'div',j.trial?'测试片 · 前 2 秒':'正式成片').className='typeTag'
- if(remoteOnly(j))node(c,'small',j.continuedFrom?'云端播放 · 续拍片段':'云端播放 · 云端音轨').className='typeTag'
+ if(remoteOnly(j))node(c,'small',movieCache.url(j.id)?'本机缓存 · 云端音轨':j.continuedFrom?'云端播放 · 续拍片段':'云端播放 · 云端音轨').className='typeTag'
+ if(remoteOnly(j)&&!movieCache.url(j.id)&&movieCache.note(j.id))node(c,'small','缓存未完成 · '+movieCache.note(j.id))
  if(j.audioNote)node(c,'small',j.audioNote)
  if(j.continuedFrom)node(c,'small','末 2 秒参考 · 新增 '+j.seconds+' 秒')
  else if(j.inputSeconds)node(c,'small','输入 '+ +j.inputSeconds.toFixed(3)+' 秒 → '+(editing(routeOf(j))&&!j.actualOutput?'自动适配':'输出 '+ +(j.actualOutput||j.seconds).toFixed(3)+' 秒'))
@@ -1493,7 +1511,7 @@ function cards(list,shown){
  del.hidden=!j.end;view.disabled=!ok;del.className='danger'
  if(ok){
  view.onclick=()=>{c.querySelector('video').pause();play(j)}
- if(remoteOnly(j)){
+ if(remoteOnly(j)&&!movieCache.url(j.id)){
   const gallery=document.createElement('button')
   gallery.className='gallery'
   gallery.textContent=j.provider==='gengen'?'下载 / 分享':'存到照片'
@@ -1505,7 +1523,7 @@ function cards(list,shown){
  save.onpointerdown=()=>{if(navigator.canShare)prepare(j)}
  save.onclick=e=>{e.preventDefault();photos(j,save)}
  }
- save.href=urlOf(j.id);save.download=j.name.replace(/\.[^.]+$/,'')+'-成片.mp4'
+ save.href=videoSource(j);save.download=j.name.replace(/\.[^.]+$/,'')+'-成片.mp4'
  }
  }else {save.remove();view.remove()}
  if(ok&&editing(routeOf(j)))node(c,'button','前后对比').onclick=()=>compareJob(j)
@@ -1671,10 +1689,10 @@ function transition(){
  $('extraBlock').hidden=$('duration').hidden=!mode||edit
  $('ratio').hidden=edit
  $('linkBlock').hidden=kind.hidden=!edit
- kind.hidden=category==='person';$('mode').hidden=true;$('need').hidden=true;$('hw').hidden=category==='person'
+ kind.hidden=true;$('mode').hidden=true;$('need').hidden=true;$('hw').hidden=category==='person'
  $('mode').textContent=edit?'AI 视频编辑':'全能参考'
  $('photoName').textContent=person(t)?'人物照片':'参考图片'
- $('promptTitle').textContent=edit?'编辑提示词':'生成提示词'
+ $('promptTitle').textContent=category==='edit'?'补充提示词':'生成提示词'
  $('go').textContent=edit?'开始编辑 ↑':'正式生成 ↑'
  $('need').textContent=mode?(t==='人物替换'||t==='商品替换'?'需要目标参考图':'参考图可选'):''
  sound.value=draft?.sound||(edit?'original':'ai')
@@ -1709,6 +1727,7 @@ function nativeForm(f,batch=false){
  if(!video&&!images.length&&!audio.length&&!extras.length)throw Error('请添加参考素材')
  if(!video&&sound.value==='original')throw Error('保留原声需要添加原始视频')
  if(['人物替换','商品替换'].includes(type)&&!images.length)throw Error('请添加目标参考图')
+ if(editGroup&&!mainText())throw Error('请先在提示词库设置「'+type+'」的主要提示词')
  if(!w.value.trim())throw Error('请选择预设或填写补充提示词')
  if(audio.length&&sound.value!=='ai')throw Error('请切换到 AI 生成音频或清空附加素材')
  if(audio.some(a=>!/^audio\/(mpeg|x-wav|wav|mp4|x-m4a)$/.test(a.type)||!a.size||a.size>1e7))throw Error('请使用 10 MB 内的 MP3、WAV 或 M4A')
@@ -1941,6 +1960,16 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
  // Keep the assembled value in the legacy field so both request adapters use the same text.
  let promptParts={chosen:[],extra:''}
  const promptStates=new Map()
+ const mainText=()=>editGroup?workspace.mainPrompts?.[type]?.trim()||'':''
+ if(editGroup){
+  for(const label of editTypes.slice(1)){
+   const b=node($('mainWords'),'button',label)
+   b.onclick=()=>{
+    if(kind.value===label||restoring||sending||running)return
+    kind.value=label;kind.dispatchEvent(new Event('change',{bubbles:true}))
+   }
+  }
+ }
  const supplement=$('supplement'),extraBox=$('extraWords')
  function inferPrompt(text){
   const hit=workspace.presets.find(p=>presetCategory(p)===category&&p.text===text)
@@ -1954,20 +1983,20 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
    const prior=promptStates.get(was)
    if(prior&&(prior.chosen.length||prior.extra))saved=prior
   }
-  promptParts=saved?{chosen:structuredClone(saved.chosen),extra:saved.extra||''}:inferPrompt(w.value)
+  promptParts=saved?structuredClone(saved):inferPrompt(w.value)
   extraBox.hidden=true
   supplement.value=promptParts.extra
   compose();chips()
  }
  function compose(){
   const p=promptParts
-  w.value=[...p.chosen.map(x=>x.text),p.extra].filter(v=>v?.trim()).join('\n\n')
+  w.value=[mainText(),...p.chosen.map(x=>x.text),p.extra].filter(v=>v?.trim()).join('\n\n')
   $('assembled').textContent=w.value
   $('previewWords').hidden=!w.value
   w.oninput()
   $('count').classList.toggle('tooLong',w.value.length>8000)
   const b=$('chips').querySelector('.supplement')
-  if(b)b.textContent=(extraBox.hidden?'＋ ':'－ ')+'补充提示词'+(p.extra.trim()?' · 已填写':'')
+  if(b)b.textContent=(extraBox.hidden?'＋ ':'－ ')+(editGroup?'自定义补充':'补充提示词')+(p.extra.trim()?' · 已填写':'')
  }
  supplement.oninput=()=>{promptParts.extra=supplement.value;compose()}
  function chips(){
@@ -1975,6 +2004,21 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
   row.replaceChildren()
   const conflict=type==='服装替换'?['keep-2']:type==='背景替换'?['keep-3','keep-5']:[]
   const available=workspace.presets.filter(item=>presetCategory(item)===category&&!conflict.includes(item.uid))
+  if(editGroup){
+   for(const b of $('mainWords').children)b.setAttribute('aria-pressed',String(b.textContent===type))
+   $('editMain').href='#video-main-'+editTypes.indexOf(type)
+   $('mainHint').textContent=mainText()||'尚未设置「'+type+'」的主要提示词'
+   $('mainHint').classList.toggle('missing',!mainText())
+   if(!p.known){
+    p.known=p.chosen.length?available.map(x=>x.uid):[]
+   }
+   p.chosen=p.chosen.filter(x=>available.some(y=>y.uid===x.uid))
+   for(const item of available){
+    const picked=p.chosen.find(x=>x.uid===item.uid)
+    if(picked&&!picked.renumbered)Object.assign(picked,item)
+    if(!p.known.includes(item.uid)){p.chosen.push({...item});p.known.push(item.uid)}
+   }
+  }
   for(const item of available){
    const pos=p.chosen.findIndex(x=>x.uid===item.uid)
    const b=node(row,'button',item.name)
@@ -1996,9 +2040,9 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
   }
   if(!available.length){
    const empty=node(row,'button','＋ 添加提示词预设')
-   empty.onclick=()=>document.getElementById('presets').click()
+   empty.onclick=()=>window.open('#presets-'+category,'_blank','noopener')
   }
-  const add=node(row,'button','补充提示词')
+  const add=node(row,'button',editGroup?'自定义补充':'补充提示词')
   add.className='supplement'
   add.setAttribute('aria-expanded',String(!extraBox.hidden))
   add.onclick=()=>{
@@ -2019,7 +2063,7 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
   const renumber=text=>text.replace(/((?:图片|图像|图|\bimage)\s*#?\s*)([1-9]\d*)(?!\d)/gi,
    (whole,prefix,n)=>order[n-1]?prefix+order[n-1]:whole)
   function remap(parts){
-   for(const p of parts.chosen)p.text=renumber(p.text)
+   for(const p of parts.chosen){const next=renumber(p.text);if(next!==p.text)p.renumbered=true;p.text=next}
    parts.extra=renumber(parts.extra||'')
   }
   remap(promptParts)
@@ -2295,9 +2339,10 @@ $('trial').onclick=()=>run(true,false,true);$('go').onclick=()=>run(true);$('che
 
 const copies=new Map()
 const imagePresetEditor=location.hash==='#presets-image'
-const legacyPreset=location.hash.startsWith('#presets-')
+const requestedMain=location.hash.match(/^#video-main-([1-5])$/)?.[1]
+const legacyPreset=!!requestedMain||location.hash.startsWith('#presets-')
 const videoPage=legacyPreset||location.hash.startsWith('#assets')
-const presetKind=legacyPreset?location.hash.slice(9):localStorage.getItem('gxn:kind')||'person'
+const presetKind=requestedMain?'edit':legacyPreset?location.hash.slice(9):localStorage.getItem('gxn:kind')||'person'
 const panes={assetHead:'#assets',library:'#assets-presets',imHistory:'#assets-images',videos:'#assets-videos'}
 let currentPane=legacyPreset?'library':Object.keys(panes).find(id=>panes[id]===location.hash)||'assetHead'
 function openPane(id){
@@ -2335,7 +2380,7 @@ function notifyTabs(action){
 async function readWorkspace(){
  const next=await api('workspace')
  if(next.revision<=workspace.revision)return
- if(videoPage&&currentPane==='library'&&JSON.stringify(workspace.presets)!==JSON.stringify(next.presets)){
+ if(videoPage&&currentPane==='library'&&(JSON.stringify(workspace.presets)!==JSON.stringify(next.presets)||JSON.stringify(workspace.mainPrompts)!==JSON.stringify(next.mainPrompts))){
   $('libInfo').textContent='其他页面已修改预设，请先保留草稿并刷新。'
   return
  }
@@ -2652,7 +2697,10 @@ function openKey(r){activateProvider(r);$('dlg').showModal()}
 $('config').onclick=()=>{$('options').showModal();refreshBalance()}
 const presetLabels={person:'人物替换',edit:'AI 视频编辑',image:'图片编辑'}
 const presetCategory=item=>item.category||'person'
-function displayPreset(p,kind=imagePresetEditor?'image':activeScene().kind){
+let editingMain=''
+function displayPreset(p,kind=imagePresetEditor?'image':activeScene().kind,main=''){
+ editingMain=main
+ $('titleWord').readOnly=$('presetCategory').disabled=!!main
  presetId=p?.uid||''
  $('presetHeading').textContent=p?'编辑提示词':'新建提示词'
  $('presetCategory').value=p?presetCategory(p):kind
@@ -2662,9 +2710,20 @@ function displayPreset(p,kind=imagePresetEditor?'image':activeScene().kind){
  $('savedWords').replaceChildren()
  for(const [key,label] of Object.entries(presetLabels)){
   if(imagePresetEditor&&key!=='image')continue
+  if(key==='edit'){
+   const primary=node($('savedWords'),'div','')
+   primary.className='chips primaryWords'
+   node(primary,'strong','AI 视频编辑 · 主要提示词')
+   for(const name of editTypes.slice(1)){
+    const b=node(primary,'button',name)
+    b.classList.toggle('unset',!workspace.mainPrompts?.[name])
+    b.setAttribute('aria-pressed',String(main===name))
+    b.onclick=()=>displayPreset(null,'edit',name)
+   }
+  }
   const group=node($('savedWords'),'div','')
   group.className='chips'
-  node(group,'strong',label)
+  node(group,'strong',key==='edit'?label+' · 补充提示词':label)
   const items=workspace.presets.filter(item=>presetCategory(item)===key)
   for(const item of items){
    const b=node(group,'button',item.name)
@@ -2673,11 +2732,24 @@ function displayPreset(p,kind=imagePresetEditor?'image':activeScene().kind){
   }
   if(!items.length)node(group,'span','暂无预设')
  }
+ if(main){
+  $('presetHeading').textContent=main+' · 主要提示词'
+  $('titleWord').value=main;$('bodyWord').value=workspace.mainPrompts?.[main]||''
+  $('libInfo').textContent='作为该功能的首段指令，留空保存可清除。'
+ }else if(kind==='edit'&&!p)$('presetHeading').textContent='新建补充提示词'
 }
 
 $('newPreset').onclick=()=>{displayPreset(undefined,$('presetCategory').value);$('titleWord').focus()}
 $('savePreset').onclick=async()=>{
  const name=$('titleWord').value.trim(),category=$('presetCategory').value
+ if(editingMain){
+  const selected=editingMain
+  if(await modify('mainPrompt',{name:selected,text:$('bodyWord').value})){
+   displayPreset(null,'edit',selected)
+   $('libInfo').textContent=workspace.mainPrompts[selected]?'已保存主要提示词':'已清除主要提示词'
+  }
+  return
+ }
  if(await modify('preset',{uid:presetId,name,category,text:$('bodyWord').value})){
   displayPreset(workspace.presets.find(p=>p.name===name&&presetCategory(p)===category))
   $('libInfo').textContent='已保存至'+presetLabels[category]
@@ -2892,7 +2964,8 @@ async function choosePictures(room,accept,report){
 }
 async function boot(){
  workspace=await api('workspace')
- if(videoPage)displayPreset(imagePresetEditor?undefined:workspace.presets.find(p=>presetCategory(p)===presetKind),presetKind)
+ if(requestedMain)displayPreset(null,'edit',editTypes[+requestedMain])
+ else if(videoPage)displayPreset(imagePresetEditor?undefined:workspace.presets.find(p=>presetCategory(p)===presetKind),presetKind)
  try{
   const id=+localStorage.getItem('studio:scene')
   if(sceneBy(id))sceneId=id
@@ -2940,7 +3013,7 @@ const imageStudio=(()=>{
    async poll(id){
     const data=await this.request(null,id)
     if(data.status==='FAILURE'||data.status==='FAILED')return {error:data.fail_reason||'平台生成失败'}
-    if(data.status!=='SUCCESS')return {progress:data.progress||'生成中'}
+    if(data.status!=='SUCCESS')return {progress:data.progress,stage:['QUEUED','NOT_START','SUBMITTED'].includes(data.status)?'等待生成':'生成中'}
     const url=new URL(data.outputs[0])
     if(url.protocol!=='https:'||!url.hostname.endsWith('.siray.ai'))throw Error('请从 Siray 控制台查看结果')
     return {url:url.href,cost:data.cost_usd}
@@ -2975,6 +3048,54 @@ const imageStudio=(()=>{
   })
  }
  const fileOf=j=>new File([j.file.bytes],'GXN-'+j.time+'.'+j.file.type.split('/')[1],{type:j.file.type})
+ function stage(el,j){
+  const box=el.querySelector('.imStage')
+  if(!box)return
+  box.replaceChildren()
+  const heading=row(box)
+  node(heading,'strong',j.stage||'已提交')
+  const match=String(j.progress??'').trim().match(/^(\d+(?:\.\d+)?)%?$/)
+  const pct=match?Math.min(100,Number(match[1])):null
+  node(heading,'b',pct==null?'':pct+'%')
+  const bar=node(box,'progress','');bar.max=100
+  if(pct!==null)bar.value=pct
+  bar.setAttribute('aria-label','图片生成进度')
+  const elapsed=node(box,'small','');elapsed.dataset.since=j.time
+  tick(elapsed)
+ }
+ function tick(el){
+  const seconds=Math.max(0,Math.floor((Date.now()-Number(el.dataset.since))/1000))
+  el.textContent='已用时 '+Math.floor(seconds/60)+' 分 '+seconds%60+' 秒'
+ }
+ setInterval(()=>{if(!document.hidden)document.querySelectorAll('.imStage [data-since]').forEach(tick)},1000)
+ function album(parent,j,note){
+  const btn=button(parent,'保存到相册',async()=>{
+   if(!j.file){
+    note.textContent='云端图片暂未缓存，请打开原图后保存。'
+    window.open(j.url,'_blank','noopener,noreferrer');return
+   }
+   btn.disabled=true
+   try{
+    const file=fileOf(j)
+    if(navigator.canShare?.({files:[file]})&&navigator.share){
+     note.textContent='在系统分享菜单选择「存储图像」'
+     await navigator.share({files:[file]})
+    }else note.textContent='请点预览，长按图片并选择「存储到照片」'
+   }catch(e){note.textContent=e.name==='AbortError'?'':'请长按预览图片并选择「存储到照片」'}
+   finally{btn.disabled=false}
+  },'primary')
+ }
+ function preview(j,url){
+  const dialog=node(document.body,'dialog','');dialog.className='imPreview'
+  const head=row(dialog);node(head,'strong',j.model)
+  button(head,'关闭 ×',()=>dialog.close(),'right')
+  const img=node(dialog,'img','');img.alt='生成结果';img.src=url
+  const actions=row(dialog),note=node(dialog,'small','')
+  album(actions,j,note)
+  const full=node(actions,'a','查看原图 ↗');full.href=url;full.target='_blank';full.rel='noopener noreferrer'
+  dialog.onclose=()=>dialog.remove()
+  dialog.showModal()
+ }
  async function drawRecord(j){
   if(!videoPage&&(!enabled||j.scene!==sceneId))return
   const el=document.createElement('div');el.className='imRecord';el.id='img-'+j.id
@@ -2992,7 +3113,18 @@ const imageStudio=(()=>{
     j={...j,file}
    }
    const a=node(el,'a','');a.href=j.file?URL.createObjectURL(fileOf(j)):j.url;a.target='_blank';a.rel='noopener noreferrer'
-   const img=node(a,'img','');img.referrerPolicy='no-referrer';img.src=a.href;img.alt='查看生成图片'
+   const img=node(a,'img','')
+   if(!j.file&&!j.cached&&cacheToggle.checked&&!j.attempted&&!polling.has(j.id)){
+    j.attempted=true
+    if(j.note?.includes('未能缓存')||!j.note)queueMicrotask(()=>poll(j))
+   }
+   img.referrerPolicy='no-referrer';img.src=a.href;img.alt='查看生成图片'
+   const actions=row(el),note=node(el,'small','')
+   note.className='imNote';note.setAttribute('role','status')
+   actions.classList.add('imActions')
+   a.onclick=e=>{e.preventDefault();preview(j,a.href)}
+   button(actions,'预览',()=>preview(j,a.href))
+   album(actions,j,note)
    const controls=row(el)
    const link=node(controls,'a',j.file?'下载图片 ↓':'打开云端图片 ↗')
    link.href=a.href;link.target='_blank';link.rel=a.rel
@@ -3004,9 +3136,13 @@ const imageStudio=(()=>{
      catch(e){add.disabled=false;throw e}
     })
     if(!videoPage)button(controls,'继续编辑',()=>addCard(fileOf(j)))
-   }else button(controls,'重新获取',()=>poll(j))
+   }else button(controls,'重新获取',()=>poll(j,true))
   }
-  node(el,'small',j.error||j.note||(j.url?'已完成':'生成中'))
+  if(!j.url&&!j.error){
+   node(el,'div','').className='imStage'
+   stage(el,j)
+  }
+  if(j.error||j.note)node(el,'small',j.error||j.note)
   const details=node(el,'details','')
   node(details,'summary',Number.isFinite(j.cost)?'实扣 $'+j.cost:'预估 $'+j.price.toFixed(4)+' · 任务详情')
   node(details,'div',j.text);node(details,'small',j.id)
@@ -3016,24 +3152,82 @@ const imageStudio=(()=>{
    await save(j,true);records.delete(j.id);clearPictures(el);el.remove()
   },'flat')
  }
- async function poll(j){
+ const cacheToggle=$('autoImages')
+ cacheToggle.checked=localStorage.getItem('gxn:autoImages')!=='off'
+ cacheToggle.onchange=()=>localStorage.setItem('gxn:autoImages',cacheToggle.checked?'on':'off')
+ async function imageBlob(url){
+  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),25000)
+  try{
+   const response=await fetch(url,{signal:ac.signal,credentials:'omit',referrerPolicy:'no-referrer'})
+   if(!response.ok)throw Error('图片下载失败 HTTP '+response.status)
+   const blob=await response.blob()
+   if(!blob.size||blob.size>50000000)throw Error('图片为空或超过 50 MB')
+   const head=new Uint8Array(await blob.slice(0,12).arrayBuffer())
+   const ascii=String.fromCharCode(...head)
+   const type=head[0]===255&&head[1]===216?'jpeg':ascii.startsWith('\x89PNG')?'png':ascii.startsWith('RIFF')&&ascii.endsWith('WEBP')?'webp':ascii.startsWith('GIF8')?'gif':''
+   if(!type)throw Error('返回内容不是支持的图片')
+   const file=blob.slice(0,blob.size,'image/'+type)
+   const img=new Image();img.src=URL.createObjectURL(file)
+   try{await img.decode()}catch{throw Error('图片数据不完整')}finally{URL.revokeObjectURL(img.src)}
+   return file
+  }catch(e){
+   if(e.name==='AbortError')throw Error('图片下载超时')
+   if(e instanceof TypeError)throw Error('网络中断或云端限制跨域读取')
+   throw e
+  }finally{clearTimeout(timer)}
+ }
+ const pause=ms=>new Promise(r=>setTimeout(r,ms))
+ let pending=Promise.resolve()
+ async function cacheImage(j){
+  for(let attempt=0;attempt<=3;attempt++){
+   if(!records.has(j.id))return
+   try{
+    if(attempt){
+     const el=$('img-'+j.id)
+     j.stage='重新获取图片 '+attempt+'/3'
+     if(el)stage(el,j)
+     await pause(800*2**(attempt-1))
+     const fresh=await providers[j.provider].poll(j.id)
+     if(fresh.url)j.url=fresh.url
+    }
+    j.file=await photoBytes(await imageBlob(j.url))
+    j.bytes=j.file.bytes.byteLength
+    j.note=''
+    return
+   }catch(e){j.note=e.message+'，请打开云端图片保存'}
+  }
+ }
+ async function poll(j,manual=false){
   if(polling.has(j.id))return
   polling.add(j.id)
   try{
    const state=await providers[j.provider].poll(j.id)
-   if(state.progress){j.note=String(state.progress);const label=$('img-'+j.id)?.querySelector(':scope > small:nth-of-type(2)');if(label)label.textContent=j.note;return}
-   Object.assign(j,state,{note:''})
-   if(j.url){
-    try{
-     const response=await fetch(j.url,{credentials:'omit',referrerPolicy:'no-referrer'})
-     if(!response.ok)throw Error()
-     const blob=await response.blob()
-     if(!/^image\/(jpeg|png|webp)$/.test(blob.type))throw Error()
-     j.file=await photoBytes(blob)
-    }catch{j.note='未能缓存，请及时打开云端图片保存'}
+   if(state.stage){
+    const recovered=!!j.note
+    Object.assign(j,state,{note:'',retry:0})
+    const el=$('img-'+j.id)
+    if(recovered)drawRecord(j)
+    else if(el)stage(el,j)
+    return
    }
-   await save(j)
+   if(state.url){
+    j.stage='正在保存图片';j.progress=100
+    const el=$('img-'+j.id);if(el)stage(el,j)
+   }
+   Object.assign(j,state,{note:''})
+   if(j.url&&(manual||cacheToggle.checked)){
+    pending=pending.catch(()=>{}).then(()=>cacheImage(j))
+    await pending
+   }else if(j.url)j.note='已关闭自动缓存，可点「重新获取」手动保存到本机'
+   if(!records.has(j.id))return
+   try{await save(j)}catch(e){
+    if(!j.file)throw e
+    delete j.file;delete j.bytes;j.cached=false
+    j.note='本机存储失败，请检查空间并及时保存云端图片'
+    await save(j)
+   }
    if(j.file){j.cached=true;delete j.file}
+   if($('options').open)updateSize()
   }catch(e){j.note=e.message; j.retry=Date.now()+30000}
   finally{polling.delete(j.id)}
   drawRecord(j)
@@ -3051,6 +3245,8 @@ const imageStudio=(()=>{
     req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};req.onerror=()=>reject(req.error)
    })
    await reload()
+   $('options').addEventListener('toggle',updateSize)
+   $('config').addEventListener('click',updateSize)
    resume();setInterval(resume,5000)
   }catch{msg('图片记录暂不可用，请检查本机存储权限')}
  }
@@ -3063,6 +3259,16 @@ const imageStudio=(()=>{
    records.clear()
    for(const j of jobs)records.set(j.id,j)
    if(videoPage||enabled)historyList()
+ }
+ async function updateSize(){
+  if(!db)return
+  let size=0
+  await new Promise((resolve,reject)=>{
+   const r=db.transaction('files').objectStore('files').openCursor()
+   r.onsuccess=()=>{const cursor=r.result;if(!cursor)return resolve();size+=cursor.value.bytes.byteLength;cursor.continue()}
+   r.onerror=reject
+  }).catch(()=>{size=null})
+  $('imageUsage').textContent=size==null?'无法统计图片占用':'图片缓存 '+(size/1048576).toFixed(1)+' MB'
  }
  function historyList(){
   clearPictures($('imList'))
@@ -3179,7 +3385,6 @@ const imageStudio=(()=>{
    if(busy||go.disabled)return
    const list=files(),m=spec(),cost=price()
    if(list.reduce((n,f)=>n+f.size,0)>90000000)throw Error('参考图合计需小于 90 MB')
-   if(!confirm(m.name+' · '+modes[d.mode]+' · '+d.size.toUpperCase()+' · '+d.ratio+'\n上传 '+list.length+' 张参考图，生成 1 张，预估 $'+cost.toFixed(4)+'。确认提交付费任务？'))return
    busy=true;info.textContent='正在提交…'
    const controls=el.querySelectorAll('button,textarea,select,input')
    controls.forEach(x=>x.disabled=true)
@@ -3237,6 +3442,154 @@ const imageStudio=(()=>{
  function refreshPresets(){for(const group of scenes.values())for(const card of group.cards)card.chips()}
  return {reload,refreshPresets,running:id=>[...records.values()].filter(j=>(id==null||j.scene===id)&&!j.url&&!j.error).length,init,display,switchTo,add:addCard,active:()=>enabled}
 })()
+
+// Disposable cloud copies are separate from imported, mixed and original media.
+const movieCache=(()=>{
+ const auto=$('autoVideos'),days=$('cacheDays'),gb=$('cacheGB'),usage=$('videoUsage')
+ const queued=new Set(),refreshing=new Map(),cooldown=new Map(),failed=new Map()
+ const index=()=>transaction(s=>s.getAll(IDBKeyRange.bound('vcmeta:','vcmeta:~')))
+ const cap=()=>Number(gb.value)*1e9
+ const age=()=>Number(days.value)*86400000
+ const cut=()=>Math.max(Number(localStorage.getItem('gxn:cleared')||0),Number(localStorage.getItem('gxn:evicted')||0))
+ const available=j=>j&&j.end&&j.cloudUrl&&!j.localCopy&&j.task&&j.state==='已完成'
+ auto.checked=localStorage.getItem('gxn:videos')!=='off'
+ for(const el of [days,gb]){
+  const value=localStorage.getItem('gxn:'+el.id)
+  if([...el.options].some(o=>o.value===value))el.value=value
+  el.onchange=async()=>{localStorage.setItem('gxn:'+el.id,el.value);await prune();sync()}
+ }
+ auto.onchange=()=>{localStorage.setItem('gxn:videos',auto.checked?'on':'off');failed.clear();sync()}
+ const urlMap=new Map()
+ function release(id){
+  if(urlMap.has(id))URL.revokeObjectURL(urlMap.get(id))
+  urlMap.delete(id)
+  if(cacheId===id){cacheId='';pendingFile=null}
+ }
+ async function prune(clear=false){
+  const entries=(await index()).sort((a,b)=>b.finished-a.finished)
+  let size=0
+  const remove=[]
+  for(const entry of entries){
+   if(clear||entry.time+age()<Date.now()||size+entry.size>cap()){
+    remove.push(entry.id)
+    if(!clear&&entry.finished>cut())localStorage.setItem('gxn:evicted',String(entry.finished))
+   }
+   else size+=entry.size
+  }
+  if(remove.length)await transaction(s=>{for(const id of remove){s.delete('vcmeta:'+id);s.delete('vcdata:'+id)}},true)
+  for(const id of remove)release(id)
+  usage.textContent='视频缓存 '+(size/1e6).toFixed(1)+' MB / '+gb.value+' GB'
+ }
+ $('config').addEventListener('click',()=>prune().catch(()=>usage.textContent='缓存统计失败'))
+ $('clearVideos').onclick=async()=>{
+  if(!confirm('清除自动缓存的视频副本？再次播放需要联网，云端链接可能失效。原片、图库、任务和本机成片都将保留。'))return
+  localStorage.setItem('gxn:cleared',String(Date.now()))
+  await prune(true);await sync()
+ }
+ function renew(j,manual=false){
+  if(refreshing.has(j.id))return refreshing.get(j.id)
+  if(!manual&&cooldown.get(j.id)>Date.now())return Promise.reject(Error('自动刷新已尝试，请稍后重试'))
+  cooldown.set(j.id,Date.now()+60000)
+  const run=refreshMovie(j).finally(()=>refreshing.delete(j.id))
+  refreshing.set(j.id,run)
+  return run
+ }
+ const limit=2
+ const waiting=[]
+ let running=0
+ function drainQueue(){
+  while(running<limit&&waiting.length){
+   const j=waiting.shift()
+   running++
+   const work=()=>download(j)
+   const run=navigator.locks?navigator.locks.request('gxn-cache-'+j.id,{ifAvailable:true},lock=>lock&&work()):work()
+   run.catch(e=>failed.set(j.id,{until:Date.now()+300000,note:e.message})).finally(()=>{
+    running--;queued.delete(j.id);drainQueue()
+   })
+  }
+ }
+ function eligible(j){
+  return available(j)&&auto.checked&&j.end*1000>Math.max(cut(),Date.now()-age())&&!j.localPending&&!j.continuedFrom
+ }
+ function enqueue(j){
+  if(!eligible(j)||queued.has(j.id)||urlMap.has(j.id)||failed.get(j.id)?.until>Date.now())return
+  queued.add(j.id);waiting.push(j);drainQueue()
+ }
+ async function download(j){
+  if(!eligible(j)||await get('vcmeta:'+j.id))return
+  let blob,url=j.cloudUrl
+  for(let i=0;i<4;i++){
+   if(!eligible(find(j.id)))return
+   try{
+    if(i){
+     await sleep(1000*2**(i-1))
+     if(i===1||i===3)url=await renew(j,true)
+    }
+    const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),90000)
+    try{
+     const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:ac.signal})
+     if(!res.ok)throw Error('视频下载失败 HTTP '+res.status)
+     blob=await res.blob()
+    }finally{clearTimeout(timer)}
+    if(!blob.size||blob.type.startsWith('text/'))throw Error('云端文件不可用')
+    if(!blob.type.startsWith('video/'))blob=blob.slice(0,blob.size,'video/mp4')
+    let checkTimer
+    try{await Promise.race([inspect(blob),new Promise((_,reject)=>{checkTimer=setTimeout(()=>reject(Error('视频解码超时')),18000)})])}
+    finally{clearTimeout(checkTimer)}
+    break
+   }catch(e){if(i===3)throw Error(e instanceof TypeError?'网络异常或云端限制下载':e.message)}
+  }
+  if(!eligible(find(j.id)))return
+  if(blob.size>cap())throw Error('文件超过视频缓存上限')
+  const data=await packFile(blob)
+  await transaction(s=>{
+   const r=s.get('job:'+j.id)
+   r.onsuccess=()=>{
+    if(!eligible(r.result)||r.result.task!==j.task)return
+    s.put(data,'vcdata:'+j.id)
+    s.put({id:j.id,size:blob.size,time:Date.now(),finished:j.end*1000},'vcmeta:'+j.id)
+   }
+  },true)
+  failed.delete(j.id)
+  await prune()
+  await sync()
+ }
+ async function show(visible){
+  const entries=new Set((await index()).map(e=>e.id))
+  for(const id of urlMap.keys())if(id!==playing&&(!entries.has(id)||!visible.some(j=>j.id===id&&available(j))))release(id)
+  for(const j of visible){
+   if(!available(j))continue
+   if(!entries.has(j.id)){enqueue(j);continue}
+   if(urlMap.has(j.id)||playing===j.id)continue
+   const v=document.querySelector('article[data-id="'+j.id+'"] video')
+   if(v&&!v.paused)continue
+   const file=await get('vcdata:'+j.id)
+   if(file)urlMap.set(j.id,URL.createObjectURL(file))
+  }
+ }
+ async function repair(j,v,report){
+  if(!available(j)||v.dataset.repairing)return
+  v.dataset.repairing='1'
+  const src=v.src
+  report('正在更新播放链接…')
+  try{
+   if(urlMap.has(j.id)){
+    release(j.id)
+    await transaction(s=>{s.delete('vcdata:'+j.id);s.delete('vcmeta:'+j.id)},true)
+   }
+   const url=await renew(j)
+   if(!v.isConnected||v.src!==src)return
+   if(v===$('result')&&playing!==j.id)return
+   v.src=url;v.load()
+   if(v===$('result')){$('save').href=url;v.play().catch(()=>{})}
+   report('已更新播放链接')
+  }catch{report('播放异常，请刷新链接')}
+  finally{delete v.dataset.repairing}
+ }
+ setInterval(()=>{if(!document.hidden)prune().catch(()=>{})},3600000)
+ return {show,enqueue,renew,repair,prune,release,url:id=>urlMap.get(id),note:id=>failed.get(id)?.note||''}
+})()
+await movieCache.prune().catch(()=>{})
 
 await boot()
 {
